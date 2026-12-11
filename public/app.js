@@ -532,6 +532,8 @@
   // ---------- boot ----------
   fetch('/api/config').then(function (r) { return r.json(); }).then(function (c) {
     serverConfig = c;
+    var verEl = document.getElementById('ver');
+    if (verEl) verEl.textContent = 'Build: ' + (c.build || '?') + ' · 3D avatar';
     if (!c.hasServerKey && !settings.apiKey) {
       setStatus('Server key nahi hai — Settings me apni key daalo.');
     } else {

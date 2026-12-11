@@ -13,6 +13,7 @@ const UPSTREAM_HOST = 'generativelanguage.googleapis.com';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MOCK_MODE = (process.env.SARA_MOCK || '').toLowerCase();   // '' = real, '1' = sine mock, 'pcm' = recorded reply mock
 const MOCK = MOCK_MODE === '1' || MOCK_MODE === 'pcm';
+const BUILD_ID = String(Date.now());   // har deploy/restart pe naya -> phone purana cache nahi dikhayega
 const MAX_SESSION_MS = 9.5 * 60 * 1000; // Live audio session ~15 min; WebSocket connection ~10 min
 
 const MIME = {
@@ -42,6 +43,7 @@ function handleRequest(req, res) {
   if (url.pathname === '/api/config') {
     return send(res, 200, JSON.stringify({
       hasServerKey: !!API_KEY,
+      build: BUILD_ID,
       model: DEFAULT_MODEL,
       apiVersion: API_VERSION,
       voices: ['Sulafat', 'Aoede', 'Kore', 'Puck', 'Charon', 'Fenrir', 'Leda', 'Orus', 'Zephyr']
@@ -56,7 +58,10 @@ function handleRequest(req, res) {
   fs.readFile(file, (err, data) => {
     if (err) return send(res, 404, 'not found');
     const ext = path.extname(file).toLowerCase();
-    const cache = ext === '.html' ? 'no-store' : 'public, max-age=300';
+    // HTML/JS/CSS/manifest: hamesha revalidate. Model + vendor libs: 1 din (URL me ?v= hota hai).
+    const longCache = ext === '.glb' || ext === '.bin' || file.includes(path.sep + 'vendor' + path.sep) || ext === '.png' || ext === '.svg';
+    const cache = longCache ? 'public, max-age=86400' : 'no-store, must-revalidate';
+    if (ext === '.html') data = Buffer.from(data.toString('utf8').replace(/__BUILD__/g, BUILD_ID));
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': cache });
     res.end(data);
   });

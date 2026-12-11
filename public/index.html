@@ -9,8 +9,8 @@
 <meta name="apple-mobile-web-app-title" content="Sara" />
 <link rel="icon" href="/icon.svg" type="image/svg+xml" />
 <link rel="apple-touch-icon" href="/icon.svg" />
-<link rel="manifest" href="/manifest.webmanifest" />
-<link rel="stylesheet" href="/style.css" />
+<link rel="manifest" href="/manifest.webmanifest?v=__BUILD__" />
+<link rel="stylesheet" href="/style.css?v=__BUILD__" />
 </head>
 <body>
 <div class="app">
@@ -84,13 +84,14 @@
       <button id="resetSettings" class="ghost">Reset</button>
     </div>
     <p id="settingsState" class="muted"></p>
+    <p id="ver" class="muted small"></p>
   </section>
 </div>
 <script type="importmap">
 {"imports":{"three":"/vendor/three.module.min.js"}}
 </script>
-<script src="/avatar.js"></script>
-<script type="module" src="/avatar3d.js"></script>
-<script src="/app.js"></script>
+<script src="/avatar.js?v=__BUILD__"></script>
+<script type="module" src="/avatar3d.js?v=__BUILD__"></script>
+<script src="/app.js?v=__BUILD__"></script>
 </body>
 </html>
