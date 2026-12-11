@@ -12,7 +12,7 @@ const DEFAULT_MODEL = (process.env.GEMINI_MODEL || 'gemini-4-live').trim();
 const UPSTREAM_HOST = 'generativelanguage.googleapis.com';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MOCK = process.env.SARA_MOCK === '1';
-const MAX_SESSION_MS = 9.5 * 60 * 1000; // Live audio session limit ~15 min; WS connection ~10 min
+const MAX_SESSION_MS = 9.5 * 60 * 1000; // Live audio session ~15 min; WebSocket connection ~10 min
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -30,11 +30,11 @@ function send(res, code, body, type) {
   res.end(body);
 }
 
-const server = http.createServer((req, res) => {
+function handleRequest(req, res) {
   let url;
   try { url = new URL(req.url, 'http://localhost'); } catch (e) { return send(res, 400, 'bad request'); }
   if (url.pathname === '/healthz') {
-    return send(res, 200, JSON.stringify({ ok: true, hasKey: !!API_KEY, model: DEFAULT_MODEL }), 'application/json');
+    return send(res, 200, JSON.stringify({ ok: true, hasKey: !!API_KEY, model: DEFAULT_MODEL, mock: MOCK }), 'application/json');
   }
   if (url.pathname === '/api/config') {
     return send(res, 200, JSON.stringify({
@@ -57,9 +57,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': cache });
     res.end(data);
   });
-});
-
-const wss = new WebSocketServer({ server, path: '/live', maxPayload: 8 * 1024 * 1024 });
+}
 
 function mockSine(ms, freq, rate) {
   const n = Math.floor(rate * ms / 1000);
@@ -84,8 +82,8 @@ function handleMock(client) {
     replied = true;
     client.send(JSON.stringify({ serverContent: { inputTranscription: { text: 'Haan Anshul, batao na.' } } }));
     const text = 'Haan Anshul, main sun rahi hoon. Aaj kaisa din tha?';
-    let i = 0;
     const pieces = [text.slice(0, 16), text.slice(16, 34), text.slice(34)];
+    let i = 0;
     const tick = setInterval(() => {
       if (client.readyState !== WebSocket.OPEN || i >= 3) { clearInterval(tick); return; }
       client.send(JSON.stringify({
@@ -107,7 +105,7 @@ function handleMock(client) {
   });
 }
 
-wss.on('connection', (client) => {
+function onConnection(client) {
   if (MOCK) { handleMock(client); return; }
   if (!API_KEY) {
     try { client.send(JSON.stringify({ saraError: 'Server pe GEMINI_API_KEY set nahi hai.' })); } catch (e) {}
@@ -167,8 +165,23 @@ wss.on('connection', (client) => {
     try { if (upstream.readyState === WebSocket.OPEN) upstream.ping(); } catch (e) {}
   }, 25000);
   client.on('close', () => clearInterval(ping));
-});
+}
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log('Sara listening on 0.0.0.0:' + PORT + ' | key set: ' + !!API_KEY + ' | model: ' + DEFAULT_MODEL + ' | api: ' + API_VERSION);
-});
+function createServer() {
+  const srv = http.createServer(handleRequest);
+  const wss = new WebSocketServer({ server: srv, path: '/live', maxPayload: 8 * 1024 * 1024 });
+  wss.on('connection', onConnection);
+  return srv;
+}
+
+function start(port) {
+  const srv = createServer();
+  srv.on('error', (e) => console.log('listen error on ' + port + ': ' + e.message));
+  srv.listen(port, '0.0.0.0', () => {
+    console.log('Sara listening on 0.0.0.0:' + port + ' | key set: ' + !!API_KEY + ' | model: ' + DEFAULT_MODEL + ' | api: ' + API_VERSION + ' | mock: ' + MOCK);
+  });
+  return srv;
+}
+
+start(PORT);
+if (PORT !== 10000) start(10000);
