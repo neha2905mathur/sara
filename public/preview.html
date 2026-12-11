@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="hi"><head><meta charset="utf-8"/>
+<title>Sara - character preview</title>
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%}
+  body{background:radial-gradient(120% 80% at 50% 0%,#3a1057 0%,#180a2a 55%,#0a0414 100%);display:flex;align-items:center;justify-content:center}
+  .stage{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+  #avatar{width:78%;max-width:900px;height:78%;display:flex;align-items:center;justify-content:center}
+  #avatar svg{width:100%;height:100%;filter:drop-shadow(0 24px 60px rgba(160,80,240,.35))}
+  .name{position:absolute;bottom:6%;left:0;right:0;text-align:center;font:600 44px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#f4ecff;letter-spacing:2px;opacity:.92}
+</style></head>
+<body><div class="stage"><div id="avatar"></div><div class="name">SARA</div></div>
+<script src="/avatar.js"></script>
+<script>SaraAvatar.init();</script>
+</body></html>

@@ -169,6 +169,6 @@ wss.on('connection', (client) => {
   client.on('close', () => clearInterval(ping));
 });
 
-server.listen(PORT, () => {
-  console.log('Sara listening on ' + PORT + ' | key set: ' + !!API_KEY + ' | model: ' + DEFAULT_MODEL + ' | api: ' + API_VERSION);
+server.listen(PORT, '0.0.0.0', () => {
+  console.log('Sara listening on 0.0.0.0:' + PORT + ' | key set: ' + !!API_KEY + ' | model: ' + DEFAULT_MODEL + ' | api: ' + API_VERSION);
 });
