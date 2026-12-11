@@ -1,0 +1,126 @@
+'use strict';
+// Sara - real-time voice companion. Node server: static files + Gemini Live WebSocket proxy.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { WebSocketServer, WebSocket } = require('ws');
+
+const PORT = Number(process.env.PORT || 10000);
+const API_KEY = (process.env.GEMINI_API_KEY || '').trim();
+const API_VERSION = (process.env.GEMINI_API_VERSION || 'v1beta').trim();
+const DEFAULT_MODEL = (process.env.GEMINI_MODEL || 'gemini-4-live').trim();
+const UPSTREAM_HOST = 'generativelanguage.googleapis.com';
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const MAX_SESSION_MS = 20 * 60 * 1000;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon'
+};
+
+function send(res, code, body, type) {
+  res.writeHead(code, { 'Content-Type': type || 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+
+const server = http.createServer((req, res) => {
+  let url;
+  try { url = new URL(req.url, 'http://localhost'); } catch (e) { return send(res, 400, 'bad request'); }
+  if (url.pathname === '/healthz') {
+    return send(res, 200, JSON.stringify({ ok: true, hasKey: !!API_KEY, model: DEFAULT_MODEL }), 'application/json');
+  }
+  if (url.pathname === '/api/config') {
+    return send(res, 200, JSON.stringify({
+      hasServerKey: !!API_KEY,
+      model: DEFAULT_MODEL,
+      apiVersion: API_VERSION,
+      voices: ['Sulafat', 'Aoede', 'Kore', 'Puck', 'Charon', 'Fenrir', 'Leda', 'Orus', 'Zephyr']
+    }), 'application/json');
+  }
+  let p = url.pathname;
+  try { p = decodeURIComponent(p); } catch (e) { return send(res, 400, 'bad request'); }
+  if (p === '/' || p === '') p = '/index.html';
+  const rel = path.normalize(p).replace(/^([.]{2}[/\\])+/, '').replace(/^[/\\]+/, '');
+  const file = path.join(PUBLIC_DIR, rel);
+  if (!file.startsWith(PUBLIC_DIR)) return send(res, 403, 'forbidden');
+  fs.readFile(file, (err, data) => {
+    if (err) return send(res, 404, 'not found');
+    const ext = path.extname(file).toLowerCase();
+    const cache = ext === '.html' ? 'no-store' : 'public, max-age=300';
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': cache });
+    res.end(data);
+  });
+});
+
+const wss = new WebSocketServer({ server, path: '/live', maxPayload: 8 * 1024 * 1024 });
+
+wss.on('connection', (client) => {
+  if (!API_KEY) {
+    try { client.send(JSON.stringify({ saraError: 'Server pe GEMINI_API_KEY set nahi hai.' })); } catch (e) {}
+    client.close();
+    return;
+  }
+  const upstreamUrl = 'wss://' + UPSTREAM_HOST + '/ws/google.ai.generativelanguage.' + API_VERSION +
+    '.GenerativeService.BidiGenerateContent?key=' + encodeURIComponent(API_KEY);
+  const upstream = new WebSocket(upstreamUrl, { perMessageDeflate: false });
+  let closed = false;
+
+  const hardStop = setTimeout(() => {
+    try { client.send(JSON.stringify({ saraError: 'Session 20 minute ki limit tak pahunch gaya.' })); } catch (e) {}
+    try { client.close(1000, 'session limit'); } catch (e) {}
+    try { upstream.close(); } catch (e) {}
+  }, MAX_SESSION_MS);
+
+  const closeAll = () => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(hardStop);
+    try { if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) upstream.close(); } catch (e) {}
+    try { if (client.readyState === WebSocket.OPEN) client.close(); } catch (e) {}
+  };
+
+  client.on('message', (data, isBinary) => {
+    if (upstream.readyState === WebSocket.OPEN) upstream.send(data, { binary: isBinary });
+  });
+  upstream.on('message', (data, isBinary) => {
+    if (client.readyState === WebSocket.OPEN) client.send(data, { binary: isBinary });
+  });
+  upstream.on('open', () => {
+    try { client.send(JSON.stringify({ saraInfo: 'upstream connected' })); } catch (e) {}
+  });
+  upstream.on('close', (code, reason) => {
+    const r = reason ? reason.toString().slice(0, 400) : '';
+    try {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(JSON.stringify({ saraError: 'Gemini session band ho gaya.', code: code, reason: r }));
+      }
+    } catch (e) {}
+    closeAll();
+  });
+  upstream.on('error', (err) => {
+    try {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(JSON.stringify({ saraError: 'Gemini se connect nahi ho paya: ' + (err && err.message ? err.message : 'unknown') }));
+      }
+    } catch (e) {}
+    closeAll();
+  });
+  client.on('close', closeAll);
+  client.on('error', closeAll);
+
+  const ping = setInterval(() => {
+    try { if (client.readyState === WebSocket.OPEN) client.ping(); } catch (e) {}
+    try { if (upstream.readyState === WebSocket.OPEN) upstream.ping(); } catch (e) {}
+  }, 25000);
+  client.on('close', () => clearInterval(ping));
+});
+
+server.listen(PORT, () => {
+  console.log('Sara listening on ' + PORT + ' | key set: ' + !!API_KEY + ' | model: ' + DEFAULT_MODEL + ' | api: ' + API_VERSION);
+});

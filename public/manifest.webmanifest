@@ -1,0 +1,12 @@
+{
+  "name": "Sara",
+  "short_name": "Sara",
+  "description": "Sara - Anshul ki AI dost",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#12071f",
+  "theme_color": "#12071f",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

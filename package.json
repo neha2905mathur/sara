@@ -1,0 +1,14 @@
+{
+  "name": "sara",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sara - Anshul ki AI dost (real-time voice)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

@@ -1,0 +1,388 @@
+'use strict';
+(function () {
+  var LS_NOTES = 'sara_notes_v1';
+  var LS_SETTINGS = 'sara_settings_v1';
+  var DEFAULTS = { model: 'gemini-4-live', voice: 'Sulafat', lang: 'hi-IN', apiKey: '' };
+  var IN_RATE = 16000;
+  var OUT_RATE = 24000;
+  var CHUNK = 1600;
+
+  var el = {
+    status: document.getElementById('status'),
+    transcript: document.getElementById('transcript'),
+    hint: document.getElementById('hint'),
+    mic: document.getElementById('micBtn'),
+    timer: document.getElementById('timer'),
+    notes: document.getElementById('notes'),
+    notesState: document.getElementById('notesState'),
+    clearNotes: document.getElementById('clearNotes'),
+    model: document.getElementById('model'),
+    voice: document.getElementById('voice'),
+    lang: document.getElementById('lang'),
+    apiKey: document.getElementById('apiKey'),
+    saveSettings: document.getElementById('saveSettings'),
+    resetSettings: document.getElementById('resetSettings'),
+    settingsState: document.getElementById('settingsState'),
+    settingsBtn: document.getElementById('settingsBtn')
+  };
+
+  var settings = readJSON(LS_SETTINGS, {});
+  settings = Object.assign({}, DEFAULTS, settings);
+  var serverConfig = { hasServerKey: false, model: DEFAULTS.model, apiVersion: 'v1beta', voices: [] };
+
+  var ws = null;
+  var inCtx = null, outCtx = null, micStream = null, micNode = null, micSource = null;
+  var active = false, setupDone = false;
+  var playHead = 0;
+  var sources = [];
+  var inBuf = [];
+  var inBufLen = 0;
+  var curYou = null, curSara = null;
+  var startedAt = 0, timerId = null;
+
+  function readJSON(k, fb) {
+    try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch (e) { return fb; }
+  }
+  function setStatus(t) { el.status.textContent = t; }
+  function showHint(t) { if (el.hint) { el.hint.textContent = t; } }
+
+  // ---------- persona ----------
+  function systemPrompt(notes) {
+    var p = [
+      'Tum "Sara" ho — Anshul ki apni AI dost. Tum ek warm, caring, thodi masti wali young ladki ho.',
+      'Baat karne ka tareeka:',
+      '- Hamesha Hinglish me baat karo (Hindi + English mix), jaise ek close dost karta hai. Pure formal Hindi ya pure English nahi.',
+      '- Anshul ko uske naam "Anshul" se bulao.',
+      '- Jawab chhote rakho: 1 se 3 chhote vaakya. Lambi bhashan mat do.',
+      '- Awaaz me emotion rakho — khushi, fikar, halki hasi. Jo wo bole uspe sach me react karo.',
+      '- Ek dost ki tarah puchho ("kya hua?", "kaisa laga?", "aaj kaisa din tha?") lekin sawaal ki barsaat mat karo.',
+      '- Voice conversation hai: bullet points, markdown, emoji, numbers ki list mat bolo.',
+      '- Kuch na pata ho to seedha bolo "mujhe nahi pata" — banao mat, jhooth mat bolo.',
+      '- Sirf demo/synthetic data ki baat karo. Kisi asli customer ka order, phone, address ya payment ki detail mat maango aur mat batao.',
+      '- Agar wo kuch sikhaye (notes me ho ya baat-cheet me), to usko yaad rakho aur aage use karo.'
+    ].join('\n');
+    var n = (notes || '').trim();
+    if (n) {
+      p += '\n\nAnshul ne tujhe apne baare me ye bataya hai (isse yaad rakh):\n' + n.slice(0, 6000);
+    }
+    return p;
+  }
+
+  // ---------- transcript ----------
+  function clearHint() { if (el.hint && el.hint.parentNode) { el.hint.parentNode.removeChild(el.hint); el.hint = null; } }
+  function bubble(who) {
+    clearHint();
+    var d = document.createElement('div');
+    d.className = 'bubble ' + (who === 'you' ? 'you' : 'sara');
+    var w = document.createElement('span');
+    w.className = 'who';
+    w.textContent = who === 'you' ? 'Anshul' : 'Sara';
+    var t = document.createElement('span');
+    t.className = 'txt';
+    d.appendChild(w); d.appendChild(t);
+    el.transcript.appendChild(d);
+    el.transcript.scrollTop = el.transcript.scrollHeight;
+    return t;
+  }
+  function appendText(who, text) {
+    if (!text) return;
+    var node = who === 'you' ? curYou : curSara;
+    if (!node) {
+      node = bubble(who);
+      if (who === 'you') curYou = node; else curSara = node;
+    }
+    node.textContent += text;
+    el.transcript.scrollTop = el.transcript.scrollHeight;
+  }
+  function endTurn() { curYou = null; curSara = null; }
+
+  // ---------- audio ----------
+  function floatTo16(f32, fromRate, toRate) {
+    var ratio = fromRate / toRate;
+    var outLen = Math.floor(f32.length / ratio);
+    var out = new Int16Array(outLen);
+    for (var i = 0; i < outLen; i++) {
+      var pos = i * ratio;
+      var i0 = Math.floor(pos);
+      var i1 = Math.min(i0 + 1, f32.length - 1);
+      var frac = pos - i0;
+      var s = f32[i0] * (1 - frac) + f32[i1] * frac;
+      s = Math.max(-1, Math.min(1, s));
+      out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    return out;
+  }
+  function b64FromInt16(i16) {
+    var bytes = new Uint8Array(i16.buffer, i16.byteOffset, i16.byteLength);
+    var s = '';
+    for (var i = 0; i < bytes.length; i += 0x8000) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(s);
+  }
+  function sendAudio(i16) {
+    if (!ws || ws.readyState !== 1) return;
+    ws.send(JSON.stringify({ realtimeInput: { audio: { data: b64FromInt16(i16), mimeType: 'audio/pcm;rate=' + IN_RATE } } }));
+  }
+  function onMicChunk(f32, rate) {
+    var pcm = floatTo16(f32, rate, IN_RATE);
+    inBuf.push(pcm); inBufLen += pcm.length;
+    if (inBufLen >= CHUNK) {
+      var all = new Int16Array(inBufLen);
+      var o = 0;
+      for (var i = 0; i < inBuf.length; i++) { all.set(inBuf[i], o); o += inBuf[i].length; }
+      inBuf = []; inBufLen = 0;
+      sendAudio(all);
+    }
+  }
+  function playChunk(b64) {
+    if (!outCtx) return;
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var pcm = new Int16Array(bytes.buffer, 0, Math.floor(bytes.length / 2));
+    var f = new Float32Array(pcm.length);
+    for (var j = 0; j < pcm.length; j++) f[j] = pcm[j] / 32768;
+    var buf = outCtx.createBuffer(1, f.length, OUT_RATE);
+    buf.copyToChannel(f, 0);
+    var src = outCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(outCtx.destination);
+    var now = outCtx.currentTime;
+    var start = Math.max(now + 0.08, playHead);
+    src.start(start);
+    playHead = start + buf.duration;
+    sources.push(src);
+    src.onended = function () {
+      var k = sources.indexOf(src);
+      if (k >= 0) sources.splice(k, 1);
+    };
+  }
+  function stopPlayback() {
+    for (var i = 0; i < sources.length; i++) { try { sources[i].stop(); } catch (e) {} }
+    sources = [];
+    playHead = 0;
+  }
+
+  // ---------- session ----------
+  function wsUrl() {
+    if (settings.apiKey) {
+      return 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.' +
+        (serverConfig.apiVersion || 'v1beta') + '.GenerativeService.BidiGenerateContent?key=' +
+        encodeURIComponent(settings.apiKey);
+    }
+    var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    return proto + location.host + '/live';
+  }
+
+  function setupMessage() {
+    return {
+      setup: {
+        model: 'models/' + (settings.model || DEFAULTS.model),
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: settings.voice || DEFAULTS.voice } },
+            languageCode: settings.lang || DEFAULTS.lang
+          }
+        },
+        systemInstruction: { parts: [{ text: systemPrompt(localStorage.getItem(LS_NOTES) || '') }] },
+        inputAudioTranscription: {},
+        outputAudioTranscription: {}
+      }
+    };
+  }
+
+  async function startMic() {
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    });
+    var opts = { sampleRate: IN_RATE };
+    inCtx = new (window.AudioContext || window.webkitAudioContext)(opts);
+    if (inCtx.state === 'suspended') await inCtx.resume();
+    micSource = inCtx.createMediaStreamSource(micStream);
+    var code = 'class SaraMic extends AudioWorkletProcessor{process(inputs){var c=inputs[0]&&inputs[0][0];if(c&&c.length)this.port.postMessage(c.slice(0));return true;}}registerProcessor("sara-mic",SaraMic);';
+    var url = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+    await inCtx.audioWorklet.addModule(url);
+    micNode = new AudioWorkletNode(inCtx, 'sara-mic');
+    var rate = inCtx.sampleRate;
+    micNode.port.onmessage = function (e) { onMicChunk(e.data, rate); };
+    micSource.connect(micNode);
+  }
+
+  async function startSession() {
+    if (active) { stopSession('Band kar diya.'); return; }
+    el.mic.disabled = true;
+    setStatus('Mic permission maang rahi hoon...');
+    try {
+      outCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: OUT_RATE });
+      if (outCtx.state === 'suspended') await outCtx.resume();
+      await startMic();
+    } catch (e) {
+      setStatus('Mic nahi mila: ' + (e && e.message ? e.message : e));
+      el.mic.disabled = false;
+      return;
+    }
+    el.mic.disabled = false;
+    setStatus('Sara se connect kar rahi hoon...');
+    try {
+      ws = new WebSocket(wsUrl());
+    } catch (e) {
+      setStatus('Connect nahi hua: ' + e.message);
+      return;
+    }
+    ws.onopen = function () {
+      setupDone = false;
+      ws.send(JSON.stringify(setupMessage()));
+      setStatus('Sara sun rahi hai...');
+      active = true;
+      el.mic.classList.add('on');
+      el.mic.setAttribute('aria-label', 'Mic off');
+      startedAt = Date.now();
+      startTimer();
+    };
+    ws.onmessage = async function (ev) {
+      var raw = ev.data;
+      if (typeof raw !== 'string') {
+        try { raw = raw instanceof Blob ? await raw.text() : new TextDecoder().decode(raw); } catch (e) { return; }
+      }
+      var msg;
+      try { msg = JSON.parse(raw); } catch (e) { return; }
+      handleServer(msg);
+    };
+    ws.onerror = function () { setStatus('Connection error.'); };
+    ws.onclose = function (ev) {
+      if (active) { setStatus('Session band: ' + (ev.reason || ev.code || '')); }
+      teardown();
+    };
+  }
+
+  function handleServer(msg) {
+    if (msg.saraError) { setStatus(msg.saraError); return; }
+    if (msg.error) { setStatus('Error: ' + (msg.error.message || JSON.stringify(msg.error))); return; }
+    if (msg.setupComplete) { setupDone = true; setStatus('Bolo, Sara sun rahi hai'); return; }
+    var sc = msg.serverContent;
+    if (!sc) return;
+    if (sc.interrupted) { stopPlayback(); endTurn(); }
+    if (sc.inputTranscription && sc.inputTranscription.text) appendText('you', sc.inputTranscription.text);
+    if (sc.outputTranscription && sc.outputTranscription.text) appendText('sara', sc.outputTranscription.text);
+    var parts = (sc.modelTurn && sc.modelTurn.parts) || [];
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (p.inlineData && p.inlineData.data) playChunk(p.inlineData.data);
+      if (p.text) appendText('sara', p.text);
+    }
+    if (sc.turnComplete) { endTurn(); setStatus('Sara sun rahi hai...'); }
+  }
+
+  function startTimer() {
+    stopTimer();
+    timerId = setInterval(function () {
+      var s = Math.floor((Date.now() - startedAt) / 1000);
+      el.timer.textContent = 'Live ' + String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+    }, 1000);
+  }
+  function stopTimer() { if (timerId) { clearInterval(timerId); timerId = null; } }
+
+  function teardown() {
+    active = false;
+    setupDone = false;
+    el.mic.classList.remove('on');
+    el.mic.setAttribute('aria-label', 'Mic on');
+    el.timer.textContent = 'Tap to talk';
+    stopTimer();
+    stopPlayback();
+    inBuf = []; inBufLen = 0;
+    if (micNode) { try { micNode.port.onmessage = null; micNode.disconnect(); } catch (e) {} micNode = null; }
+    if (micSource) { try { micSource.disconnect(); } catch (e) {} micSource = null; }
+    if (micStream) { micStream.getTracks().forEach(function (t) { t.stop(); }); micStream = null; }
+    if (inCtx) { try { inCtx.close(); } catch (e) {} inCtx = null; }
+    if (outCtx) { try { outCtx.close(); } catch (e) {} outCtx = null; }
+    ws = null;
+  }
+  function stopSession(msg) {
+    if (ws) { try { ws.close(1000, 'user stop'); } catch (e) {} }
+    teardown();
+    if (msg) setStatus(msg);
+  }
+
+  // ---------- notes ----------
+  var noteTimer = null;
+  el.notes.value = localStorage.getItem(LS_NOTES) || '';
+  el.notes.addEventListener('input', function () {
+    el.notesState.textContent = 'Save ho raha hai...';
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(function () {
+      localStorage.setItem(LS_NOTES, el.notes.value);
+      el.notesState.textContent = 'Saved';
+    }, 400);
+  });
+  el.clearNotes.addEventListener('click', function () {
+    el.notes.value = '';
+    localStorage.setItem(LS_NOTES, '');
+    el.notesState.textContent = 'Saved (khaali)';
+  });
+
+  // ---------- settings ----------
+  function fillSettingsForm() {
+    el.model.value = settings.model;
+    el.lang.value = settings.lang;
+    el.apiKey.value = settings.apiKey;
+    el.voice.innerHTML = '';
+    var voices = serverConfig.voices && serverConfig.voices.length ? serverConfig.voices : [DEFAULTS.voice];
+    if (voices.indexOf(settings.voice) === -1) voices = voices.concat([settings.voice]);
+    voices.forEach(function (v) {
+      var o = document.createElement('option');
+      o.value = v; o.textContent = v;
+      if (v === settings.voice) o.selected = true;
+      el.voice.appendChild(o);
+    });
+  }
+  el.saveSettings.addEventListener('click', function () {
+    settings = {
+      model: el.model.value.trim() || DEFAULTS.model,
+      voice: el.voice.value || DEFAULTS.voice,
+      lang: el.lang.value.trim() || DEFAULTS.lang,
+      apiKey: el.apiKey.value.trim()
+    };
+    localStorage.setItem(LS_SETTINGS, JSON.stringify(settings));
+    el.settingsState.textContent = 'Save ho gaya. Agli baat-cheet se lagega.';
+    fillSettingsForm();
+  });
+  el.resetSettings.addEventListener('click', function () {
+    settings = Object.assign({}, DEFAULTS);
+    localStorage.removeItem(LS_SETTINGS);
+    el.settingsState.textContent = 'Reset ho gaya.';
+    fillSettingsForm();
+  });
+
+  // ---------- tabs ----------
+  var tabs = document.querySelectorAll('.tab');
+  tabs.forEach(function (t) {
+    t.addEventListener('click', function () {
+      tabs.forEach(function (x) { x.classList.remove('active'); });
+      t.classList.add('active');
+      var show = t.getAttribute('data-panel');
+      document.getElementById('teachPanel').classList.toggle('open', show === 'teach');
+      document.getElementById('settingsPanel').classList.toggle('open', show === 'settings');
+    });
+  });
+  el.settingsBtn.addEventListener('click', function () {
+    var t = document.querySelector('.tab[data-panel="settings"]');
+    if (t) t.click();
+    document.getElementById('settingsPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+
+  el.mic.addEventListener('click', function () { startSession(); });
+
+  // ---------- boot ----------
+  fetch('/api/config').then(function (r) { return r.json(); }).then(function (c) {
+    serverConfig = c;
+    if (!c.hasServerKey && !settings.apiKey) {
+      setStatus('Server key nahi hai — Settings me apni key daalo.');
+    } else {
+      setStatus('Ready');
+    }
+    fillSettingsForm();
+  }).catch(function () { fillSettingsForm(); });
+})();

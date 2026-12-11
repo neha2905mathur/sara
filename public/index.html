@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Sara</title>
+<meta name="theme-color" content="#12071f" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="/icon.svg" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <div class="orb"></div>
+      <div>
+        <h1>Sara</h1>
+        <p id="status" class="status">Ready</p>
+      </div>
+    </div>
+    <button id="settingsBtn" class="icon-btn" aria-label="Settings">&#9881;</button>
+  </header>
+
+  <main class="stage">
+    <div id="transcript" class="transcript" aria-live="polite">
+      <div class="hint" id="hint">
+        Neeche wale mic button ko dabao, phir Sara se baat karo.
+      </div>
+    </div>
+
+    <div class="mic-wrap">
+      <button id="micBtn" class="mic" aria-label="Mic on">
+        <svg viewBox="0 0 24 24" width="46" height="46" aria-hidden="true">
+          <path fill="currentColor" d="M12 15a3.5 3.5 0 0 0 3.5-3.5V6a3.5 3.5 0 1 0-7 0v5.5A3.5 3.5 0 0 0 12 15Zm6-3.5a1 1 0 1 0-2 0 4 4 0 0 1-8 0 1 1 0 1 0-2 0 6 6 0 0 0 5 5.91V20H8.5a1 1 0 1 0 0 2h7a1 1 0 1 0 0-2H13v-2.59A6 6 0 0 0 18 11.5Z"/>
+        </svg>
+      </button>
+      <div id="timer" class="timer">Tap to talk</div>
+    </div>
+  </main>
+
+  <nav class="tabs">
+    <button class="tab active" data-panel="teach">Mujhe sikhao</button>
+    <button class="tab" data-panel="settings">Settings</button>
+  </nav>
+
+  <section id="teachPanel" class="panel open">
+    <p class="panel-note">Yahan apne baare me ya apne business ke baare me likho. Sara har baat-cheet me ye yaad rakhegi. Ye sirf tumhare phone me save hota hai.</p>
+    <textarea id="notes" placeholder="Jaise: Mera naam Anshul hai. Main Moradabad me rehta hoon. Main software aur apps banata hoon..."></textarea>
+    <div class="row">
+      <span id="notesState" class="muted">Saved</span>
+      <button id="clearNotes" class="ghost">Mitao</button>
+    </div>
+  </section>
+
+  <section id="settingsPanel" class="panel">
+    <label class="field">
+      <span>Model</span>
+      <input id="model" type="text" autocomplete="off" spellcheck="false" />
+    </label>
+    <label class="field">
+      <span>Voice</span>
+      <select id="voice"></select>
+    </label>
+    <label class="field">
+      <span>Language</span>
+      <input id="lang" type="text" autocomplete="off" spellcheck="false" />
+    </label>
+    <label class="field">
+      <span>Apni API key (optional)</span>
+      <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="khaali chhodo = server ki key" />
+    </label>
+    <p class="panel-note small">Server ki key chhup ke rehti hai. Yahan key daalne se page seedha Google se connect karega (test ke liye). Ye key sirf is phone me save hoti hai.</p>
+    <div class="row">
+      <button id="saveSettings" class="primary">Save</button>
+      <button id="resetSettings" class="ghost">Reset</button>
+    </div>
+    <p id="settingsState" class="muted"></p>
+  </section>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
