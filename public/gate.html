@@ -8,7 +8,7 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml" />
 <link rel="stylesheet" href="/style.css" />
 <style>
-  .gate{max-width:360px;margin:14vh auto 0;padding:0 18px;text-align:center}
+  .gate{max-width:360px;margin:12vh auto 0;padding:0 18px;text-align:center}
   .gate h1{font-size:22px;margin:14px 0 6px}
   .gate p{color:var(--muted);font-size:14px;margin:0 0 18px}
   .gate input{font-size:22px;letter-spacing:8px;text-align:center;padding:14px}
@@ -20,34 +20,54 @@
 <div class="gate">
   <div class="orb" style="margin:0 auto"></div>
   <h1>Sara</h1>
-  <p>Ye app private hai. Anshul ka 4-digit PIN daalo.</p>
-  <input id="pin" type="tel" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="••••" />
+  <p id="sub">Apna PIN daalo.</p>
+  <input id="pin" type="tel" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="••••••" />
   <button id="go" class="primary">Kholo</button>
   <div id="err" class="err"></div>
   <p style="margin-top:22px;font-size:12px">Sara ki awaaz aur mic ki awaaz Google (Gemini) ke server par jaati hai.</p>
 </div>
 <script>
 (function () {
-  var pin = document.getElementById('pin');
-  var err = document.getElementById('err');
-  var go = document.getElementById('go');
-  function submit() {
+  var pin = document.getElementById('pin'), err = document.getElementById('err'), go = document.getElementById('go'), sub = document.getElementById('sub');
+  function getCookie(name) {
+    return document.cookie.split(';').map(function (s) { return s.trim(); }).filter(function (s) { return s.indexOf(name + '=') === 0; }).map(function (s) { return decodeURIComponent(s.slice(name.length + 1)); })[0] || '';
+  }
+  function derive(p, salt) {
+    var enc = new TextEncoder();
+    return crypto.subtle.importKey('raw', enc.encode(p), 'PBKDF2', false, ['deriveBits']).then(function (key) {
+      return crypto.subtle.deriveBits({ name: 'PBKDF2', salt: enc.encode(salt), iterations: 200000, hash: 'SHA-256' }, key, 256);
+    }).then(function (bits) {
+      return Array.prototype.map.call(new Uint8Array(bits), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    });
+  }
+  fetch('/api/gate').then(function (r) { return r.json(); }).then(function (g) {
+    if (!g.hasPin) {
+      sub.textContent = 'Is device pe abhi PIN set nahi hai.';
+      go.disabled = true; pin.disabled = true;
+      err.textContent = 'Setup link se pehle apna PIN banao.';
+      return;
+    }
+    if (g.unlocked) { location.replace('/'); }
+  }).catch(function () {});
+
+  go.addEventListener('click', function () {
     var v = (pin.value || '').replace(/\D/g, '');
-    if (v.length < 4) { err.textContent = '4 ank daalo.'; return; }
+    var salt = getCookie('sara_salt');
+    if (v.length < 4) { err.textContent = 'PIN daalo.'; return; }
+    if (!salt) { err.textContent = 'Is device pe PIN set nahi hai. Setup link kholo.'; return; }
     go.disabled = true; err.textContent = 'Check kar raha hoon...';
-    fetch('/api/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: v }) })
-      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+    derive(v, salt).then(function (verifier) {
+      return fetch('/api/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ verifier: verifier }) });
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (res) {
-        if (res.ok && res.j && res.j.ok) { location.replace('/'); return; }
+        if (res.ok && res.j.ok) { location.replace('/'); return; }
         go.disabled = false;
         err.textContent = (res.j && res.j.error) ? res.j.error : 'PIN galat hai.';
         pin.value = '';
       })
       .catch(function () { go.disabled = false; err.textContent = 'Network problem. Dobara try karo.'; });
-  }
-  go.addEventListener('click', submit);
-  pin.addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
-  pin.focus();
+  });
+  pin.addEventListener('keydown', function (e) { if (e.key === 'Enter') go.click(); });
 })();
 </script>
 </body>

@@ -14,11 +14,19 @@ const UPSTREAM_HOST = 'generativelanguage.googleapis.com';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MOCK_MODE = (process.env.SARA_MOCK || '').toLowerCase();   // '' = real, '1' = sine mock, 'pcm' = recorded reply mock
 const MOCK = MOCK_MODE === '1' || MOCK_MODE === 'pcm';
-const PIN = (process.env.SARA_PIN || '').trim();   // 4-digit code; khaali = gate band
-const GATE_COOKIE = 'sara_gate';
-const GATE_MAX_AGE = 60 * 60 * 24 * 30;           // 30 din
-function gateToken() {
-  return crypto.createHmac('sha256', PIN + '|sara-gate-v1').update('ok').digest('hex').slice(0, 32);
+// ---- PIN gate: PIN server pe store nahi hota; phone ke cookie me verifier rehta hai ----
+// Setup link ek baar chalta hai (env token + expiry), usme Anshul khud apna PIN banata hai.
+const SETUP_TOKEN = (process.env.SARA_SETUP_TOKEN || '').trim();
+const SETUP_EXPIRES = (process.env.SARA_SETUP_EXPIRES || '').trim();   // ISO timestamp
+const SECRET = (process.env.SARA_SECRET || '').trim() || 'insecure-default-secret';
+const KEY_COOKIE = 'sara_key';     // HttpOnly: <verifier>.<signature>
+const SALT_COOKIE = 'sara_salt';   // readable: PBKDF2 salt
+const GATE_COOKIE = 'sara_gate';   // HttpOnly: session marker
+const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;   // 1 saal
+let setupUsed = false;             // is process me ek baar
+
+function hmac(str) {
+  return crypto.createHmac('sha256', SECRET).update(str).digest('hex').slice(0, 40);
 }
 function parseCookies(req) {
   const out = {};
@@ -30,9 +38,28 @@ function parseCookies(req) {
   });
   return out;
 }
+function keyParts(req) {
+  const c = parseCookies(req);
+  const key = c[KEY_COOKIE];
+  if (!key) return null;
+  const dot = key.lastIndexOf('.');
+  if (dot <= 0) return null;
+  const verifier = key.slice(0, dot);
+  const sig = key.slice(dot + 1);
+  if (hmac('key|' + verifier + '|' + (c[SALT_COOKIE] || '')) !== sig) return null;
+  return { verifier: verifier, salt: c[SALT_COOKIE] || '', gate: c[GATE_COOKIE] || '' };
+}
+function hasPin(req) { return !!keyParts(req); }
 function gateOk(req) {
-  if (!PIN) return true;
-  return parseCookies(req)[GATE_COOKIE] === gateToken();
+  const k = keyParts(req);
+  if (!k) return false;
+  return k.gate === hmac('session|' + k.verifier);
+}
+function setCookie(res, name, value, httpOnly, maxAge) {
+  const parts = [name + '=' + value + '; Path=/; Max-Age=' + maxAge + '; SameSite=Lax'];
+  if (httpOnly) parts.push('HttpOnly');
+  if (process.env.HOSTLESS_HTTPS === '1' || process.env.NODE_ENV === 'production' || process.env.SARA_COOKIE_SECURE === '1') parts.push('Secure');
+  return parts.join('; ');
 }
 const unlockTries = new Map();   // ip -> {count, first}
 function unlockAllowed(ip) {
@@ -40,7 +67,16 @@ function unlockAllowed(ip) {
   const rec = unlockTries.get(ip);
   if (!rec || now - rec.first > 10 * 60 * 1000) { unlockTries.set(ip, { count: 1, first: now }); return true; }
   rec.count++;
-  return rec.count <= 8;
+  return rec.count <= 10;
+}
+function readJsonBody(req, cb) {
+  let body = '';
+  req.on('data', function (c) { body += c; if (body.length > 4000) req.destroy(); });
+  req.on('end', function () {
+    let obj = {};
+    try { obj = JSON.parse(body || '{}'); } catch (e) {}
+    cb(obj);
+  });
 }
 
 const BUILD_ID = String(Date.now());   // har deploy/restart pe naya -> phone purana cache nahi dikhayega
@@ -68,7 +104,7 @@ function handleRequest(req, res) {
   let url;
   try { url = new URL(req.url, 'http://localhost'); } catch (e) { return send(res, 400, 'bad request'); }
   if (url.pathname === '/healthz') {
-    return send(res, 200, JSON.stringify({ ok: true, hasKey: !!API_KEY, model: DEFAULT_MODEL, mock: MOCK, gate: !!PIN }), 'application/json');
+    return send(res, 200, JSON.stringify({ ok: true, hasKey: !!API_KEY, model: DEFAULT_MODEL, mock: MOCK, gate: !!SETUP_TOKEN, setupUsed: setupUsed }), 'application/json');
   }
   if (url.pathname === '/api/config') {
     return send(res, 200, JSON.stringify({
@@ -79,24 +115,47 @@ function handleRequest(req, res) {
       voices: ['Sulafat', 'Aoede', 'Kore', 'Puck', 'Charon', 'Fenrir', 'Leda', 'Orus', 'Zephyr']
     }), 'application/json');
   }
+  if (url.pathname === '/api/gate') {
+    return send(res, 200, JSON.stringify({ hasPin: hasPin(req), unlocked: gateOk(req), setupAvailable: !!SETUP_TOKEN && !setupUsed }), 'application/json');
+  }
+  if (url.pathname === '/api/setup') {
+    if (req.method !== 'POST') return send(res, 405, 'method not allowed');
+    return readJsonBody(req, function (body) {
+      const token = String(body.token || '').trim();
+      const verifier = String(body.verifier || '').trim().toLowerCase();
+      const salt = String(body.salt || '').trim();
+      if (!SETUP_TOKEN) return send(res, 503, JSON.stringify({ ok: false, error: 'Setup link abhi set nahi hai.' }), 'application/json');
+      if (SETUP_EXPIRES && Date.now() > Date.parse(SETUP_EXPIRES)) return send(res, 410, JSON.stringify({ ok: false, error: 'Ye setup link expire ho gaya.' }), 'application/json');
+      if (!token || token !== SETUP_TOKEN) return send(res, 401, JSON.stringify({ ok: false, error: 'Ye setup link galat hai.' }), 'application/json');
+      if (setupUsed) return send(res, 410, JSON.stringify({ ok: false, error: 'Ye link ek baar hi chalta hai.' }), 'application/json');
+      if (!/^[a-f0-9]{32,128}$/.test(verifier) || salt.length < 8 || salt.length > 64) {
+        return send(res, 400, JSON.stringify({ ok: false, error: 'PIN sahi se nahi aaya. Dobara try karo.' }), 'application/json');
+      }
+      setupUsed = true;
+      const cookies = [
+        setCookie(res, KEY_COOKIE, verifier + '.' + hmac('key|' + verifier + '|' + salt), true, COOKIE_MAX_AGE),
+        setCookie(res, SALT_COOKIE, salt, false, COOKIE_MAX_AGE),
+        setCookie(res, GATE_COOKIE, hmac('session|' + verifier), true, COOKIE_MAX_AGE)
+      ];
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Set-Cookie': cookies });
+      res.end(JSON.stringify({ ok: true }));
+    });
+  }
   if (url.pathname === '/api/unlock') {
     if (req.method !== 'POST') return send(res, 405, 'method not allowed');
     const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'x';
     if (!unlockAllowed(ip)) return send(res, 429, JSON.stringify({ ok: false, error: 'Bahut zyada koshish. 10 minute baad try karo.' }), 'application/json');
-    let body = '';
-    req.on('data', function (c) { body += c; if (body.length > 2000) req.destroy(); });
-    req.on('end', function () {
-      let pin = '';
-      try { pin = String(JSON.parse(body || '{}').pin || '').trim(); } catch (e) {}
-      if (!PIN) return send(res, 200, JSON.stringify({ ok: true, gate: false }), 'application/json');
-      if (pin && pin === PIN) {
-        const cookie = GATE_COOKIE + '=' + gateToken() + '; Path=/; Max-Age=' + GATE_MAX_AGE + '; HttpOnly; SameSite=Lax' + (req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '');
-        res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': cookie, 'Cache-Control': 'no-store' });
-        return res.end(JSON.stringify({ ok: true }));
-      }
-      return send(res, 401, JSON.stringify({ ok: false, error: 'PIN galat hai.' }), 'application/json');
+    return readJsonBody(req, function (body) {
+      const k = keyParts(req);
+      if (!k) return send(res, 409, JSON.stringify({ ok: false, error: 'Is device pe PIN set nahi hai. Setup link se PIN banao.', needSetup: true }), 'application/json');
+      const verifier = String(body.verifier || '').trim().toLowerCase();
+      const a = Buffer.from(verifier);
+      const b = Buffer.from(k.verifier);
+      const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
+      if (!ok) return send(res, 401, JSON.stringify({ ok: false, error: 'PIN galat hai.' }), 'application/json');
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Set-Cookie': setCookie(res, GATE_COOKIE, hmac('session|' + k.verifier), true, COOKIE_MAX_AGE) });
+      res.end(JSON.stringify({ ok: true }));
     });
-    return;
   }
   let p = url.pathname;
   try { p = decodeURIComponent(p); } catch (e) { return send(res, 400, 'bad request'); }
