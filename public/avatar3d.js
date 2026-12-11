@@ -65,7 +65,8 @@ const engine = (function () {
       spine2: /^(mixamorig)?Spine2$/i, neck: /^(mixamorig)?Neck$/i, head: /^(mixamorig)?Head$/i,
       armL: /^(mixamorig)?LeftArm$/i, armR: /^(mixamorig)?RightArm$/i,
       foreL: /^(mixamorig)?LeftForeArm$/i, foreR: /^(mixamorig)?RightForeArm$/i,
-      shL: /^(mixamorig)?LeftShoulder$/i, shR: /^(mixamorig)?RightShoulder$/i
+      shL: /^(mixamorig)?LeftShoulder$/i, shR: /^(mixamorig)?RightShoulder$/i,
+      handR: /^(mixamorig)?RightHand$/i, handL: /^(mixamorig)?LeftHand$/i
     };
     root.traverse((o) => {
       if (!o.isBone) return;
@@ -76,6 +77,31 @@ const engine = (function () {
   }
 
   let headWorld = new THREE.Vector3(0, 1.6, 0);
+
+
+  // ek bone ko world-space direction me ghuma do (A-pose se natural rest pose)
+  function aimBone(bone, childBone, targetDir) {
+    if (!bone || !childBone) return;
+    model.updateMatrixWorld(true);
+    const bPos = bone.getWorldPosition(new THREE.Vector3());
+    const cPos = childBone.getWorldPosition(new THREE.Vector3());
+    const cur = cPos.sub(bPos).normalize();
+    const tgt = targetDir.clone().normalize();
+    const qDelta = new THREE.Quaternion().setFromUnitVectors(cur, tgt);
+    const parentQ = bone.parent.getWorldQuaternion(new THREE.Quaternion());
+    const parentQInv = parentQ.clone().invert();
+    const localDelta = parentQInv.multiply(qDelta).multiply(parentQ);
+    bone.quaternion.premultiply(localDelta);
+    model.updateMatrixWorld(true);
+  }
+
+  function poseArms() {
+    // character ka right = world -X (model camera ki taraf dekhta hai)
+    aimBone(bones.armR, bones.foreR, new THREE.Vector3(-0.30, -0.95, 0.06));
+    aimBone(bones.foreR, bones.handR, new THREE.Vector3(-0.18, -0.95, 0.24));
+    aimBone(bones.armL, bones.foreL, new THREE.Vector3(0.30, -0.95, 0.06));
+    aimBone(bones.foreL, bones.handL, new THREE.Vector3(0.18, -0.95, 0.24));
+  }
 
   function frameCamera() {
     model.updateMatrixWorld(true);
@@ -148,6 +174,8 @@ const engine = (function () {
       findBones(model);
       scene.add(model);
       model.updateMatrixWorld(true);
+      poseArms();
+      Object.keys(bones).forEach(rememberBone);   // rest pose = naya base
       ready = true;
       frameCamera();
       resize();
@@ -195,11 +223,12 @@ const engine = (function () {
     const shapeMix = 0.5 + 0.5 * Math.sin(t * 4.1 + 0.7);    // "aa" vs "oh" ke beech badalta rahe
 
     // teen mouth shapes: band (a~0), aadha khula (mouthOpen + aa), khula (jaw + aa/oo)
-    const jaw = a * (0.26 + 0.16 * syllable);
-    const mouthOpen = a * 0.5;
-    const aa = a * 0.55 * (0.35 + 0.65 * shapeMix);
-    const oo = a * 0.3 * (1 - shapeMix);
-    const ee = a * 0.28 * (0.5 + 0.5 * Math.sin(t * 11.7 + 2.1));
+    const soft = Math.pow(a, 1.5);                 // chhote syllable me kam khule
+    const jaw = soft * (0.13 + 0.07 * syllable);   // max ~0.16 = aadha khula
+    const mouthOpen = soft * 0.2;
+    const aa = soft * 0.26 * (0.35 + 0.65 * shapeMix);
+    const oo = soft * 0.14 * (1 - shapeMix);
+    const ee = soft * 0.13 * (0.5 + 0.5 * Math.sin(t * 11.7 + 2.1));
 
     // ---- expressions mood se ----
     const ex = EXPRESSIONS[mood] || {};
