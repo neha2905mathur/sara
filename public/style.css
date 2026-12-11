@@ -54,6 +54,8 @@ textarea{width:100%;min-height:130px;resize:vertical;border-radius:12px;border:1
 input,select{width:100%;padding:10px;border-radius:12px;border:1px solid var(--line);background:#120a20;color:var(--text);font:15px inherit}
 .row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
 .muted{font-size:12px;color:var(--muted)}
+.panel-note.warn{color:#ffcf7a}
+.privacy-line{font-size:11px;line-height:1.35;color:var(--muted);max-width:300px;text-align:center;margin:4px auto 0;opacity:.85}
 button.primary{padding:10px 16px;border-radius:12px;border:none;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#1a0526;font-weight:600}
 button.ghost{padding:8px 14px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--muted)}
 .avatar-card{position:relative;display:flex;align-items:center;justify-content:center;height:40dvh;min-height:240px}

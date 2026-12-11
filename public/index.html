@@ -44,17 +44,19 @@
         </svg>
       </button>
       <div id="timer" class="timer">Tap to talk</div>
+      <p class="privacy-line">Mic ki awaaz Google (Gemini) ke server par jaati hai. Free tier me Google is data ko apne product improve karne ke liye use kar sakta hai.</p>
     </div>
   </main>
 
   <nav class="tabs">
-    <button class="tab active" data-panel="teach">Mujhe sikhao</button>
+    <button class="tab active" data-panel="teach">Mujhe sikhao (sample)</button>
     <button class="tab" data-panel="settings">Settings</button>
   </nav>
 
   <section id="teachPanel" class="panel open">
-    <p class="panel-note">Yahan apne baare me ya apne business ke baare me likho. Sara har baat-cheet me ye yaad rakhegi. Ye sirf tumhare phone me save hota hai.</p>
-    <textarea id="notes" placeholder="Jaise: Mera naam Anshul hai. Main Moradabad me rehta hoon. Main software aur apps banata hoon..."></textarea>
+    <p class="panel-note">Ye notes <b>tumhare phone me</b> save hote hain, aur <b>har baat-cheet me Gemini (Google) ko bheje jaate hain</b> taaki Sara unhe yaad rakh sake. Notes phone se delete karne par Google ke server se apne aap nahi mit-te.</p>
+    <p class="panel-note small warn">Abhi v1 me yahan asli personal ya business ki private detail mat likho. Sirf demo/sample notes rakho.</p>
+    <textarea id="notes" placeholder="Sample notes: Mera naam Anshul hai. Main Moradabad me rehta hoon. Main software aur apps banata hoon..."></textarea>
     <div class="row">
       <span id="notesState" class="muted">Saved</span>
       <button id="clearNotes" class="ghost">Mitao</button>

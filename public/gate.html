@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Sara — PIN</title>
+<meta name="theme-color" content="#12071f" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="/style.css" />
+<style>
+  .gate{max-width:360px;margin:14vh auto 0;padding:0 18px;text-align:center}
+  .gate h1{font-size:22px;margin:14px 0 6px}
+  .gate p{color:var(--muted);font-size:14px;margin:0 0 18px}
+  .gate input{font-size:22px;letter-spacing:8px;text-align:center;padding:14px}
+  .gate button{margin-top:14px;width:100%;padding:14px;font-size:16px}
+  .gate .err{color:#ff9aa2;font-size:13px;min-height:18px;margin-top:10px}
+</style>
+</head>
+<body>
+<div class="gate">
+  <div class="orb" style="margin:0 auto"></div>
+  <h1>Sara</h1>
+  <p>Ye app private hai. Anshul ka 4-digit PIN daalo.</p>
+  <input id="pin" type="tel" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="••••" />
+  <button id="go" class="primary">Kholo</button>
+  <div id="err" class="err"></div>
+  <p style="margin-top:22px;font-size:12px">Sara ki awaaz aur mic ki awaaz Google (Gemini) ke server par jaati hai.</p>
+</div>
+<script>
+(function () {
+  var pin = document.getElementById('pin');
+  var err = document.getElementById('err');
+  var go = document.getElementById('go');
+  function submit() {
+    var v = (pin.value || '').replace(/\D/g, '');
+    if (v.length < 4) { err.textContent = '4 ank daalo.'; return; }
+    go.disabled = true; err.textContent = 'Check kar raha hoon...';
+    fetch('/api/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: v }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (res) {
+        if (res.ok && res.j && res.j.ok) { location.replace('/'); return; }
+        go.disabled = false;
+        err.textContent = (res.j && res.j.error) ? res.j.error : 'PIN galat hai.';
+        pin.value = '';
+      })
+      .catch(function () { go.disabled = false; err.textContent = 'Network problem. Dobara try karo.'; });
+  }
+  go.addEventListener('click', submit);
+  pin.addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
+  pin.focus();
+})();
+</script>
+</body>
+</html>

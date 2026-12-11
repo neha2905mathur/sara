@@ -2,6 +2,7 @@
 // Sara - real-time voice companion. Node server: static files + Gemini Live WebSocket proxy.
 const http = require('http');
 const fs = require('fs');
+const crypto = require('crypto');
 const path = require('path');
 const { WebSocketServer, WebSocket } = require('ws');
 
@@ -13,6 +14,35 @@ const UPSTREAM_HOST = 'generativelanguage.googleapis.com';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MOCK_MODE = (process.env.SARA_MOCK || '').toLowerCase();   // '' = real, '1' = sine mock, 'pcm' = recorded reply mock
 const MOCK = MOCK_MODE === '1' || MOCK_MODE === 'pcm';
+const PIN = (process.env.SARA_PIN || '').trim();   // 4-digit code; khaali = gate band
+const GATE_COOKIE = 'sara_gate';
+const GATE_MAX_AGE = 60 * 60 * 24 * 30;           // 30 din
+function gateToken() {
+  return crypto.createHmac('sha256', PIN + '|sara-gate-v1').update('ok').digest('hex').slice(0, 32);
+}
+function parseCookies(req) {
+  const out = {};
+  const raw = req.headers && req.headers.cookie;
+  if (!raw) return out;
+  raw.split(';').forEach(function (part) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  });
+  return out;
+}
+function gateOk(req) {
+  if (!PIN) return true;
+  return parseCookies(req)[GATE_COOKIE] === gateToken();
+}
+const unlockTries = new Map();   // ip -> {count, first}
+function unlockAllowed(ip) {
+  const now = Date.now();
+  const rec = unlockTries.get(ip);
+  if (!rec || now - rec.first > 10 * 60 * 1000) { unlockTries.set(ip, { count: 1, first: now }); return true; }
+  rec.count++;
+  return rec.count <= 8;
+}
+
 const BUILD_ID = String(Date.now());   // har deploy/restart pe naya -> phone purana cache nahi dikhayega
 const MAX_SESSION_MS = 9.5 * 60 * 1000; // Live audio session ~15 min; WebSocket connection ~10 min
 
@@ -38,7 +68,7 @@ function handleRequest(req, res) {
   let url;
   try { url = new URL(req.url, 'http://localhost'); } catch (e) { return send(res, 400, 'bad request'); }
   if (url.pathname === '/healthz') {
-    return send(res, 200, JSON.stringify({ ok: true, hasKey: !!API_KEY, model: DEFAULT_MODEL, mock: MOCK }), 'application/json');
+    return send(res, 200, JSON.stringify({ ok: true, hasKey: !!API_KEY, model: DEFAULT_MODEL, mock: MOCK, gate: !!PIN }), 'application/json');
   }
   if (url.pathname === '/api/config') {
     return send(res, 200, JSON.stringify({
@@ -49,9 +79,32 @@ function handleRequest(req, res) {
       voices: ['Sulafat', 'Aoede', 'Kore', 'Puck', 'Charon', 'Fenrir', 'Leda', 'Orus', 'Zephyr']
     }), 'application/json');
   }
+  if (url.pathname === '/api/unlock') {
+    if (req.method !== 'POST') return send(res, 405, 'method not allowed');
+    const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'x';
+    if (!unlockAllowed(ip)) return send(res, 429, JSON.stringify({ ok: false, error: 'Bahut zyada koshish. 10 minute baad try karo.' }), 'application/json');
+    let body = '';
+    req.on('data', function (c) { body += c; if (body.length > 2000) req.destroy(); });
+    req.on('end', function () {
+      let pin = '';
+      try { pin = String(JSON.parse(body || '{}').pin || '').trim(); } catch (e) {}
+      if (!PIN) return send(res, 200, JSON.stringify({ ok: true, gate: false }), 'application/json');
+      if (pin && pin === PIN) {
+        const cookie = GATE_COOKIE + '=' + gateToken() + '; Path=/; Max-Age=' + GATE_MAX_AGE + '; HttpOnly; SameSite=Lax' + (req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '');
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': cookie, 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ ok: true }));
+      }
+      return send(res, 401, JSON.stringify({ ok: false, error: 'PIN galat hai.' }), 'application/json');
+    });
+    return;
+  }
   let p = url.pathname;
   try { p = decodeURIComponent(p); } catch (e) { return send(res, 400, 'bad request'); }
   if (p === '/' || p === '') p = '/index.html';
+  if ((p === '/index.html' || p === '/preview.html') && !gateOk(req)) {
+    res.writeHead(302, { Location: '/gate.html', 'Cache-Control': 'no-store' });
+    return res.end();
+  }
   const rel = path.normalize(p).replace(/^([.]{2}[/\\])+/, '').replace(/^[/\\]+/, '');
   const file = path.join(PUBLIC_DIR, rel);
   if (!file.startsWith(PUBLIC_DIR)) return send(res, 403, 'forbidden');
@@ -224,7 +277,14 @@ function onConnection(client) {
 function createServer() {
   const srv = http.createServer(handleRequest);
   const wss = new WebSocketServer({ server: srv, path: '/live', maxPayload: 8 * 1024 * 1024 });
-  wss.on('connection', onConnection);
+  wss.on('connection', function (client, req) {
+    if (!gateOk(req)) {
+      try { client.send(JSON.stringify({ saraError: 'Pehle PIN se unlock karo.' })); } catch (e) {}
+      try { client.close(1008, 'locked'); } catch (e) {}
+      return;
+    }
+    onConnection(client);
+  });
   return srv;
 }
 
