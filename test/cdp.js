@@ -17,6 +17,9 @@ function httpJson(path) {
   const url = process.argv[2];
   const waitMs = Number(process.argv[3] || 6000);
   const shotPath = process.argv[4] || '';
+  const vw = Number(process.argv[5] || 390);
+  const vh = Number(process.argv[6] || 844);
+  const dsf = Number(process.argv[7] || 2);
   const targets = await httpJson('/json/list');
   const page = targets.find((t) => t.type === 'page');
   if (!page) { console.error('no page target'); process.exit(1); }
@@ -49,7 +52,7 @@ function httpJson(path) {
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Log.enable');
-  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await send('Emulation.setDeviceMetricsOverride', { width: vw, height: vh, deviceScaleFactor: dsf, mobile: dsf >= 2 });
   await send('Page.navigate', { url: url });
   await new Promise((r) => setTimeout(r, waitMs));
   const state = await send('Runtime.evaluate', {
@@ -64,11 +67,22 @@ function httpJson(path) {
         mood: (document.getElementById('mood')||{}).textContent,
         mouthD: mouth ? mouth.getAttribute('d') : null,
         lidTransform: lid ? lid.getAttribute('transform') : null,
-        micOn: document.getElementById('micBtn').classList.contains('on')
+        micOn: !!(document.getElementById('micBtn')||{}).classList && document.getElementById('micBtn').classList.contains('on'),
+        avatar3d: window.SaraAvatar3D ? window.SaraAvatar3D._debug() : null,
+        stats: window.SaraStats || null
       });
     })()`,
     returnByValue: true
   });
+  // jab Sara bol rahi ho tab screenshot lo (muh khula ho)
+  if (process.env.SHOT_WHEN_SPEAKING === '1') {
+    for (let i = 0; i < 80; i++) {
+      const j = await send('Runtime.evaluate', { expression: 'window.SaraAvatar3D ? window.SaraAvatar3D._debug().jaw : 0', returnByValue: true });
+      const v = j && j.result ? Number(j.result.value) : 0;
+      if (v > 0.12) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
   let out = {};
   try { out = JSON.parse(state.result.value); } catch (e) { out = { evalError: state }; }
   if (shotPath) {

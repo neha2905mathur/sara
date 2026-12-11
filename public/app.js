@@ -5,7 +5,10 @@
   var DEFAULTS = { model: 'gemini-4-live', voice: 'Sulafat', lang: 'hi-IN', apiKey: '' };
   var IN_RATE = 16000;
   var OUT_RATE = 24000;
-  var CHUNK = 1600;
+  var CHUNK = 320;              // mic frame: 20ms @16kHz (chhota = kam latency)
+  var PB_TARGET = 0.15;         // jitter buffer ka shuruaati target (underrun pe apne aap badhta hai)
+  var PB_LEAD = 0.06;           // pehla chunk AudioContext me itna aage schedule hota hai
+  var PB_EDGE = 0.0015;         // chunk kinaron pe 1.5ms fade (click/pop na aaye)
 
   var el = {
     status: document.getElementById('status'),
@@ -33,8 +36,12 @@
   var ws = null;
   var inCtx = null, outCtx = null, micStream = null, micNode = null, micSource = null;
   var active = false, setupDone = false;
-  var playHead = 0;
   var sources = [];
+  var pbQueue = [], pbNext = 0, pbStarted = false, pbFirstAt = 0, pbTimer = null;
+  var pbTarget = PB_TARGET;
+  var sessionStartedAt = 0, turnEndedAt = 0;
+  var stats = { chunks: 0, underruns: 0, maxGapMs: 0, scheduledMs: 0, firstAudioMs: null, firstAudioAfterTurnMs: null };
+  window.SaraStats = stats;
   var inBuf = [];
   var inBufLen = 0;
   var curYou = null, curSara = null;
@@ -191,33 +198,83 @@
       sendAudio(all);
     }
   }
-  function playChunk(b64) {
-    if (!outCtx) return;
+  // 24kHz PCM chunk -> Float32Array
+  function decodePcm(b64) {
     var bin = atob(b64);
     var bytes = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     var pcm = new Int16Array(bytes.buffer, 0, Math.floor(bytes.length / 2));
     var f = new Float32Array(pcm.length);
     for (var j = 0; j < pcm.length; j++) f[j] = pcm[j] / 32768;
-    var buf = outCtx.createBuffer(1, f.length, OUT_RATE);
-    buf.copyToChannel(f, 0);
-    var src = outCtx.createBufferSource();
-    src.buffer = buf;
-    src.connect(masterGain || outCtx.destination);
+    return f;
+  }
+  function fadeEdges(f) {
+    var n = Math.min(Math.floor(OUT_RATE * PB_EDGE), Math.floor(f.length / 2));
+    for (var i = 0; i < n; i++) {
+      var k = i / n;
+      f[i] *= k;
+      f[f.length - 1 - i] *= k;
+    }
+    return f;
+  }
+  function queuedDuration() {
+    var d = 0;
+    for (var i = 0; i < pbQueue.length; i++) d += pbQueue[i].length / OUT_RATE;
+    return d;
+  }
+  function playChunk(b64) {
+    if (!outCtx) return;
+    var f = fadeEdges(decodePcm(b64));
+    if (stats.chunks === 0) {
+      stats.firstAudioMs = Math.round(performance.now() - (sessionStartedAt || performance.now()));
+      if (turnEndedAt) stats.firstAudioAfterTurnMs = Math.round(performance.now() - turnEndedAt);
+      pbFirstAt = performance.now();
+    }
+    stats.chunks++;
+    pbQueue.push(f);
+    pumpPlayback();
+  }
+  // jitter buffer + sample-accurate scheduling: har chunk pichle ke theek baad baje
+  function pumpPlayback() {
+    if (!outCtx) return;
     var now = outCtx.currentTime;
-    var start = Math.max(now + 0.08, playHead);
-    src.start(start);
-    playHead = start + buf.duration;
-    sources.push(src);
-    src.onended = function () {
-      var k = sources.indexOf(src);
-      if (k >= 0) sources.splice(k, 1);
-    };
+    if (!pbStarted) {
+      if (!pbQueue.length) return;
+      if (queuedDuration() < pbTarget && performance.now() - pbFirstAt < 250) return;
+      pbStarted = true;
+      pbNext = now + PB_LEAD;
+    }
+    while (pbQueue.length) {
+      var chunk = pbQueue.shift();
+      var dur = chunk.length / OUT_RATE;
+      if (pbNext < now + 0.004) {
+        var gap = (now + 0.02 - pbNext) * 1000;
+        stats.underruns++;
+        pbTarget = Math.min(0.8, Math.max(pbTarget, gap / 1000 + 0.25));   // jitna gap tha usse bada buffer rakho
+        if (gap > stats.maxGapMs) stats.maxGapMs = Math.round(gap);
+        pbNext = now + 0.02;      // dobara sync
+      }
+      var buf = outCtx.createBuffer(1, chunk.length, OUT_RATE);
+      buf.copyToChannel(chunk, 0);
+      var src = outCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(masterGain || outCtx.destination);
+      src.start(pbNext);
+      pbNext += dur;
+      stats.scheduledMs += dur * 1000;
+      sources.push(src);
+      src.onended = (function (node) {
+        return function () {
+          var k = sources.indexOf(node);
+          if (k >= 0) sources.splice(k, 1);
+        };
+      })(src);
+    }
   }
   function stopPlayback() {
     for (var i = 0; i < sources.length; i++) { try { sources[i].stop(); } catch (e) {} }
     sources = [];
-    playHead = 0;
+    pbQueue = []; pbNext = 0; pbStarted = false; pbFirstAt = 0; pbTarget = PB_TARGET;
   }
 
   // ---------- session ----------
@@ -237,6 +294,7 @@
         model: 'models/' + (settings.model || DEFAULTS.model),
         generationConfig: {
           responseModalities: ['AUDIO'],
+          thinkingConfig: { thinkingLevel: 'MINIMAL' },
           speechConfig: {
             voiceConfig: { prebuiltVoiceConfig: { voiceName: settings.voice || DEFAULTS.voice } },
             languageCode: settings.lang || DEFAULTS.lang
@@ -244,7 +302,17 @@
         },
         systemInstruction: { parts: [{ text: systemPrompt(localStorage.getItem(LS_NOTES) || '') }] },
         inputAudioTranscription: {},
-        outputAudioTranscription: {}
+        outputAudioTranscription: {},
+        // turn-end jaldi pakdo (server default ~800ms silence) taaki reply jaldi shuru ho
+        realtimeInputConfig: {
+          automaticActivityDetection: {
+            disabled: false,
+            startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
+            endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
+            prefixPaddingMs: 40,
+            silenceDurationMs: 450
+          }
+        }
       }
     };
   }
@@ -282,6 +350,11 @@
       masterGain.connect(analyser);
       analyser.connect(outCtx.destination);
       startAmplitudeLoop();
+      stats.chunks = 0; stats.underruns = 0; stats.maxGapMs = 0; stats.scheduledMs = 0;
+      stats.firstAudioMs = null; stats.firstAudioAfterTurnMs = null;
+      sessionStartedAt = performance.now(); turnEndedAt = 0; pbTarget = PB_TARGET;
+      if (pbTimer) clearInterval(pbTimer);
+      pbTimer = setInterval(pumpPlayback, 25);
       await startMic();
     } catch (e) {
       setStatus('Mic nahi mila: ' + (e && e.message ? e.message : e));
@@ -329,8 +402,11 @@
     if (msg.setupComplete) { setupDone = true; setStatus('Bolo, Sara sun rahi hai'); return; }
     var sc = msg.serverContent;
     if (!sc) return;
-    if (sc.interrupted) { stopPlayback(); endTurn(); }
-    if (sc.inputTranscription && sc.inputTranscription.text) appendText('you', sc.inputTranscription.text);
+    if (sc.interrupted) { stopPlayback(); endTurn(); turnEndedAt = 0; }
+    if (sc.inputTranscription && sc.inputTranscription.text) {
+      appendText('you', sc.inputTranscription.text);
+      if (!turnEndedAt) turnEndedAt = performance.now();   // user ka turn khatam -> reply latency naapo
+    }
     if (sc.outputTranscription && sc.outputTranscription.text) appendText('sara', sc.outputTranscription.text);
     var parts = (sc.modelTurn && sc.modelTurn.parts) || [];
     for (var i = 0; i < parts.length; i++) {
@@ -338,7 +414,7 @@
       if (p.inlineData && p.inlineData.data) playChunk(p.inlineData.data);
       if (p.text) appendText('sara', p.text);
     }
-    if (sc.turnComplete) { endTurn(); setStatus('Sara sun rahi hai...'); }
+    if (sc.turnComplete) { endTurn(); turnEndedAt = 0; setStatus('Sara sun rahi hai...'); }
   }
 
   function startTimer() {
@@ -358,6 +434,7 @@
     el.timer.textContent = 'Tap to talk';
     stopTimer();
     stopPlayback();
+    if (pbTimer) { clearInterval(pbTimer); pbTimer = null; }
     stopAmplitudeLoop();
     analyser = null; masterGain = null;
     if (window.SaraAvatar) window.SaraAvatar.setEmotion('neutral');

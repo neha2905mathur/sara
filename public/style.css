@@ -56,9 +56,11 @@ input,select{width:100%;padding:10px;border-radius:12px;border:1px solid var(--l
 .muted{font-size:12px;color:var(--muted)}
 button.primary{padding:10px 16px;border-radius:12px;border:none;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#1a0526;font-weight:600}
 button.ghost{padding:8px 14px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--muted)}
-.avatar-card{position:relative;display:flex;align-items:center;justify-content:center;height:34dvh;min-height:190px}
+.avatar-card{position:relative;display:flex;align-items:center;justify-content:center;height:40dvh;min-height:240px}
 .avatar{width:100%;max-width:320px;height:100%;display:flex;align-items:center;justify-content:center}
 .avatar svg{width:100%;height:100%;overflow:visible;filter:drop-shadow(0 10px 24px rgba(160,80,240,.28))}
+.avatar canvas{width:100%;height:100%;display:block}
+.avatar-loading{color:var(--muted);font-size:13px;text-align:center;padding:20px}
 .mood{position:absolute;right:8px;top:2px;font-size:10px;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);opacity:.2}
 .stage{padding-top:4px}
 .transcript{max-height:34dvh}

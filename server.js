@@ -11,7 +11,8 @@ const API_VERSION = (process.env.GEMINI_API_VERSION || 'v1beta').trim();
 const DEFAULT_MODEL = (process.env.GEMINI_MODEL || 'gemini-4-live').trim();
 const UPSTREAM_HOST = 'generativelanguage.googleapis.com';
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const MOCK = process.env.SARA_MOCK === '1';
+const MOCK_MODE = (process.env.SARA_MOCK || '').toLowerCase();   // '' = real, '1' = sine mock, 'pcm' = recorded reply mock
+const MOCK = MOCK_MODE === '1' || MOCK_MODE === 'pcm';
 const MAX_SESSION_MS = 9.5 * 60 * 1000; // Live audio session ~15 min; WebSocket connection ~10 min
 
 const MIME = {
@@ -22,6 +23,8 @@ const MIME = {
   '.webmanifest': 'application/manifest+json',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.glb': 'model/gltf-binary',
+  '.bin': 'application/octet-stream',
   '.ico': 'image/x-icon'
 };
 
@@ -69,6 +72,51 @@ function mockSine(ms, freq, rate) {
   return buf.toString('base64');
 }
 
+let MOCK_PCM = null;
+try {
+  const p = path.join(__dirname, 'test', 'reply.pcm');
+  if (fs.existsSync(p)) MOCK_PCM = fs.readFileSync(p);
+} catch (e) { MOCK_PCM = null; }
+
+function handleMockPcm(client) {
+  let replied = false;
+  client.send(JSON.stringify({ setupComplete: {} }));
+  client.on('message', (data) => {
+    let msg = null;
+    try { msg = JSON.parse(data.toString()); } catch (e) { return; }
+    if (replied) return;
+    const isAudio = !!(msg.realtimeInput && msg.realtimeInput.audio);
+    const isText = !!(msg.clientContent);
+    if (!isAudio && !isText) return;
+    replied = true;
+    const pcm = MOCK_PCM;
+    const CH = 4800;                      // 200ms @24kHz
+    const total = Math.floor(pcm.length / 2);
+    let offset = 0, sentChunks = 0;
+    const text = 'Haan Anshul, main sun rahi hoon. Aaj kaisa din tha?';
+    client.send(JSON.stringify({ serverContent: { inputTranscription: { text: 'Haan Anshul, batao na.' } } }));
+    function next() {
+      if (client.readyState !== WebSocket.OPEN) return;
+      if (offset >= total) {
+        client.send(JSON.stringify({ serverContent: { turnComplete: true } }));
+        return;
+      }
+      const n = Math.min(CH, total - offset);
+      const b64 = pcm.subarray(offset * 2, (offset + n) * 2).toString('base64');
+      offset += n;
+      const sc = { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: b64 } }] } };
+      if (offset - n === 0) sc.outputTranscription = { text: text };
+      client.send(JSON.stringify({ serverContent: sc }));
+
+      sentChunks++;
+      // network: normally real-time se thoda tez, par har 5th chunk ke baad 450ms ka hiccup
+      const delay = (sentChunks % 4 === 0) ? 300 : (110 + Math.random() * 60);
+      setTimeout(next, delay);
+    }
+    setTimeout(next, 120);
+  });
+}
+
 function handleMock(client) {
   let replied = false;
   client.send(JSON.stringify({ setupComplete: {} }));
@@ -106,7 +154,8 @@ function handleMock(client) {
 }
 
 function onConnection(client) {
-  if (MOCK) { handleMock(client); return; }
+  if (MOCK_MODE === 'pcm') { if (MOCK_PCM) handleMockPcm(client); else handleMock(client); return; }
+  if (MOCK_MODE === '1') { handleMock(client); return; }
   if (!API_KEY) {
     try { client.send(JSON.stringify({ saraError: 'Server pe GEMINI_API_KEY set nahi hai.' })); } catch (e) {}
     client.close();
