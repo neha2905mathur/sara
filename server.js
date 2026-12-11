@@ -11,6 +11,7 @@ const API_VERSION = (process.env.GEMINI_API_VERSION || 'v1beta').trim();
 const DEFAULT_MODEL = (process.env.GEMINI_MODEL || 'gemini-4-live').trim();
 const UPSTREAM_HOST = 'generativelanguage.googleapis.com';
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const MOCK = process.env.SARA_MOCK === '1';
 const MAX_SESSION_MS = 9.5 * 60 * 1000; // Live audio session limit ~15 min; WS connection ~10 min
 
 const MIME = {
@@ -60,7 +61,54 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server, path: '/live', maxPayload: 8 * 1024 * 1024 });
 
+function mockSine(ms, freq, rate) {
+  const n = Math.floor(rate * ms / 1000);
+  const buf = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) {
+    const v = Math.sin(2 * Math.PI * freq * i / rate) * 0.22 * (1 - i / n);
+    buf.writeInt16LE(Math.round(v * 32767), i * 2);
+  }
+  return buf.toString('base64');
+}
+
+function handleMock(client) {
+  let replied = false;
+  client.send(JSON.stringify({ setupComplete: {} }));
+  client.on('message', (data) => {
+    let msg = null;
+    try { msg = JSON.parse(data.toString()); } catch (e) { return; }
+    if (replied) return;
+    const isAudio = !!(msg.realtimeInput && msg.realtimeInput.audio);
+    const isText = !!(msg.clientContent);
+    if (!isAudio && !isText) return;
+    replied = true;
+    client.send(JSON.stringify({ serverContent: { inputTranscription: { text: 'Haan Anshul, batao na.' } } }));
+    const text = 'Haan Anshul, main sun rahi hoon. Aaj kaisa din tha?';
+    let i = 0;
+    const pieces = [text.slice(0, 16), text.slice(16, 34), text.slice(34)];
+    const tick = setInterval(() => {
+      if (client.readyState !== WebSocket.OPEN || i >= 3) { clearInterval(tick); return; }
+      client.send(JSON.stringify({
+        serverContent: {
+          modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: mockSine(180, 220 + i * 40, 24000) } }] },
+          outputTranscription: { text: pieces[i] }
+        }
+      }));
+      i++;
+      if (i === 3) {
+        setTimeout(() => {
+          if (client.readyState === WebSocket.OPEN) {
+            client.send(JSON.stringify({ serverContent: { turnComplete: true } }));
+          }
+        }, 250);
+        clearInterval(tick);
+      }
+    }, 220);
+  });
+}
+
 wss.on('connection', (client) => {
+  if (MOCK) { handleMock(client); return; }
   if (!API_KEY) {
     try { client.send(JSON.stringify({ saraError: 'Server pe GEMINI_API_KEY set nahi hai.' })); } catch (e) {}
     client.close();

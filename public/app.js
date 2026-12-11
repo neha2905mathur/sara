@@ -41,6 +41,13 @@
   var startedAt = 0, timerId = null;
   var analyser = null, masterGain = null, ampRaf = null, timeBuf = null;
 
+  function withTimeout(promise, ms, label) {
+    return Promise.race([
+      promise,
+      new Promise(function (_, reject) { setTimeout(function () { reject(new Error(label + ' timeout')); }, ms); })
+    ]);
+  }
+
   function readJSON(k, fb) {
     try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch (e) { return fb; }
   }
@@ -243,12 +250,15 @@
   }
 
   async function startMic() {
-    micStream = await navigator.mediaDevices.getUserMedia({
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('Is browser me mic support nahi hai');
+    }
+    micStream = await withTimeout(navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-    });
+    }), 20000, 'Mic permission');
     var opts = { sampleRate: IN_RATE };
     inCtx = new (window.AudioContext || window.webkitAudioContext)(opts);
-    if (inCtx.state === 'suspended') await inCtx.resume();
+    if (inCtx.state === 'suspended') { try { await withTimeout(inCtx.resume(), 2000, 'audio resume'); } catch (e) {} }
     micSource = inCtx.createMediaStreamSource(micStream);
     var code = 'class SaraMic extends AudioWorkletProcessor{process(inputs){var c=inputs[0]&&inputs[0][0];if(c&&c.length)this.port.postMessage(c.slice(0));return true;}}registerProcessor("sara-mic",SaraMic);';
     var url = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
@@ -265,7 +275,7 @@
     setStatus('Mic permission maang rahi hoon...');
     try {
       outCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: OUT_RATE });
-      if (outCtx.state === 'suspended') await outCtx.resume();
+      if (outCtx.state === 'suspended') { try { await withTimeout(outCtx.resume(), 2000, 'audio resume'); } catch (e) {} }
       masterGain = outCtx.createGain();
       analyser = outCtx.createAnalyser();
       analyser.fftSize = 512;
@@ -295,6 +305,7 @@
       el.mic.setAttribute('aria-label', 'Mic off');
       startedAt = Date.now();
       startTimer();
+      el.timer.textContent = 'Live 00:00';
     };
     ws.onmessage = async function (ev) {
       var raw = ev.data;
@@ -434,6 +445,10 @@
   el.mic.addEventListener('click', function () { startSession(); });
 
   if (window.SaraAvatar) window.SaraAvatar.init();
+  // test hook: /?autostart=1 se session khud shuru (headless testing ke liye)
+  if (new URLSearchParams(location.search).get('autostart') === '1') {
+    setTimeout(function () { startSession(); }, 400);
+  }
 
   // ---------- boot ----------
   fetch('/api/config').then(function (r) { return r.json(); }).then(function (c) {
