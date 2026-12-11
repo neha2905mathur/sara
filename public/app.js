@@ -238,6 +238,8 @@
   function pumpPlayback() {
     if (!outCtx) return;
     var now = outCtx.currentTime;
+    // do turns ke beech ka silence ko "gap" mat gino - idle reset
+    if (pbStarted && !pbQueue.length && pbNext < now - 0.15) { pbStarted = false; pbNext = 0; }
     if (!pbStarted) {
       if (!pbQueue.length) return;
       if (queuedDuration() < pbTarget && performance.now() - pbFirstAt < 250) return;
