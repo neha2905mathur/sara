@@ -39,12 +39,56 @@
   var inBufLen = 0;
   var curYou = null, curSara = null;
   var startedAt = 0, timerId = null;
+  var analyser = null, masterGain = null, ampRaf = null, timeBuf = null;
 
   function readJSON(k, fb) {
     try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch (e) { return fb; }
   }
   function setStatus(t) { el.status.textContent = t; }
   function showHint(t) { if (el.hint) { el.hint.textContent = t; } }
+
+  // ---------- mood ----------
+  var MOOD_WORDS = {
+    happy: ['haha','hehe','hihi','hahaha','maza','majaa','mast','khush','khushi','badhiya','shabash','congrat','great','awesome','wah','love','pyaar','acha laga','haso','hasi','good news'],
+    sad: ['sorry','dukh','dukhi','afsos','sad','bura laga','pareshan','takleef','miss','akela','rona','mushkil','gussa'],
+    surprised: ['wow','arre','arey','kya','really','sach me','sach','omg','hairan','shock','whoa','woah','itna'],
+    thinking: ['soch','sochti','shayad','matlab','hmm','dekho','maybe','lagta','ek minute','wait']
+  };
+  function detectMood(text) {
+    var t = (text || '').toLowerCase();
+    var best = 'neutral', bestScore = 0;
+    Object.keys(MOOD_WORDS).forEach(function (mood) {
+      var score = 0;
+      MOOD_WORDS[mood].forEach(function (w) { if (t.indexOf(w) !== -1) score += w.length > 5 ? 2 : 1; });
+      if (score > bestScore) { bestScore = score; best = mood; }
+    });
+    return best;
+  }
+  function startAmplitudeLoop() {
+    if (!analyser) return;
+    timeBuf = new Uint8Array(analyser.fftSize);
+    var last = 0;
+    function tick(now) {
+      if (!analyser) return;
+      analyser.getByteTimeDomainData(timeBuf);
+      var sum = 0;
+      for (var i = 0; i < timeBuf.length; i++) { var v = (timeBuf[i] - 128) / 128; sum += v * v; }
+      var rms = Math.sqrt(sum / timeBuf.length);
+      var level = Math.min(1, rms * 3.2);
+      if (window.SaraAvatar) {
+        window.SaraAvatar.setAmplitude(level);
+        if (level > 0.06) window.SaraAvatar.setSpeaking(true);
+        else if (now - last > 400) window.SaraAvatar.setSpeaking(false);
+        if (level > 0.06) last = now;
+      }
+      ampRaf = requestAnimationFrame(tick);
+    }
+    ampRaf = requestAnimationFrame(tick);
+  }
+  function stopAmplitudeLoop() {
+    if (ampRaf) { cancelAnimationFrame(ampRaf); ampRaf = null; }
+    if (window.SaraAvatar) { window.SaraAvatar.setAmplitude(0); window.SaraAvatar.setSpeaking(false); }
+  }
 
   // ---------- persona ----------
   function systemPrompt(notes) {
@@ -59,7 +103,8 @@
       '- Voice conversation hai: bullet points, markdown, emoji, numbers ki list mat bolo.',
       '- Kuch na pata ho to seedha bolo "mujhe nahi pata" — banao mat, jhooth mat bolo.',
       '- Sirf demo/synthetic data ki baat karo. Kisi asli customer ka order, phone, address ya payment ki detail mat maango aur mat batao.',
-      '- Agar wo kuch sikhaye (notes me ho ya baat-cheet me), to usko yaad rakho aur aage use karo.'
+      '- Agar wo kuch sikhaye (notes me ho ya baat-cheet me), to usko yaad rakho aur aage use karo.',
+      '- Emotion apni awaaz me lao: khushi me halki hasi, fikar me dheemi awaaz, surprise me zyada energy.'
     ].join('\n');
     var n = (notes || '').trim();
     if (n) {
@@ -92,6 +137,10 @@
       if (who === 'you') curYou = node; else curSara = node;
     }
     node.textContent += text;
+    if (who === 'sara' && window.SaraAvatar) {
+      var m = detectMood(text);
+      if (m !== 'neutral') window.SaraAvatar.setEmotion(m);
+    }
     el.transcript.scrollTop = el.transcript.scrollHeight;
   }
   function endTurn() { curYou = null; curSara = null; }
@@ -147,7 +196,7 @@
     buf.copyToChannel(f, 0);
     var src = outCtx.createBufferSource();
     src.buffer = buf;
-    src.connect(outCtx.destination);
+    src.connect(masterGain || outCtx.destination);
     var now = outCtx.currentTime;
     var start = Math.max(now + 0.08, playHead);
     src.start(start);
@@ -217,6 +266,12 @@
     try {
       outCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: OUT_RATE });
       if (outCtx.state === 'suspended') await outCtx.resume();
+      masterGain = outCtx.createGain();
+      analyser = outCtx.createAnalyser();
+      analyser.fftSize = 512;
+      masterGain.connect(analyser);
+      analyser.connect(outCtx.destination);
+      startAmplitudeLoop();
       await startMic();
     } catch (e) {
       setStatus('Mic nahi mila: ' + (e && e.message ? e.message : e));
@@ -292,6 +347,9 @@
     el.timer.textContent = 'Tap to talk';
     stopTimer();
     stopPlayback();
+    stopAmplitudeLoop();
+    analyser = null; masterGain = null;
+    if (window.SaraAvatar) window.SaraAvatar.setEmotion('neutral');
     inBuf = []; inBufLen = 0;
     if (micNode) { try { micNode.port.onmessage = null; micNode.disconnect(); } catch (e) {} micNode = null; }
     if (micSource) { try { micSource.disconnect(); } catch (e) {} micSource = null; }
@@ -374,6 +432,8 @@
   });
 
   el.mic.addEventListener('click', function () { startSession(); });
+
+  if (window.SaraAvatar) window.SaraAvatar.init();
 
   // ---------- boot ----------
   fetch('/api/config').then(function (r) { return r.json(); }).then(function (c) {
