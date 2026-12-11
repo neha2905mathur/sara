@@ -11,7 +11,7 @@ const API_VERSION = (process.env.GEMINI_API_VERSION || 'v1beta').trim();
 const DEFAULT_MODEL = (process.env.GEMINI_MODEL || 'gemini-4-live').trim();
 const UPSTREAM_HOST = 'generativelanguage.googleapis.com';
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const MAX_SESSION_MS = 20 * 60 * 1000;
+const MAX_SESSION_MS = 9.5 * 60 * 1000; // Live audio session limit ~15 min; WS connection ~10 min
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -72,7 +72,7 @@ wss.on('connection', (client) => {
   let closed = false;
 
   const hardStop = setTimeout(() => {
-    try { client.send(JSON.stringify({ saraError: 'Session 20 minute ki limit tak pahunch gaya.' })); } catch (e) {}
+    try { client.send(JSON.stringify({ saraError: 'Session ki limit aa gayi. Mic dobara dabao, nayi baat-cheet shuru hogi.' })); } catch (e) {}
     try { client.close(1000, 'session limit'); } catch (e) {}
     try { upstream.close(); } catch (e) {}
   }, MAX_SESSION_MS);
