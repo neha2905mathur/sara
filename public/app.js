@@ -6,7 +6,7 @@
   var IN_RATE = 16000;
   var OUT_RATE = 24000;
   var CHUNK = 320;              // mic frame: 20ms @16kHz (chhota = kam latency)
-  var PB_TARGET = 0.15;         // jitter buffer ka shuruaati target (underrun pe apne aap badhta hai)
+  var PB_TARGET = 0.28;         // jitter buffer ka shuruaati target (underrun pe apne aap badhta hai)
   var PB_LEAD = 0.06;           // pehla chunk AudioContext me itna aage schedule hota hai
   var PB_EDGE = 0.0015;         // chunk kinaron pe 1.5ms fade (click/pop na aaye)
 
