@@ -19,7 +19,7 @@ const MOCK = MOCK_MODE === '1' || MOCK_MODE === 'pcm';
 // Setup link rotation: SETUP_EPOCH badal kar deploy karo (r0 -> r1 -> r2 ...).
 // r0 = seedha SARA_SETUP_TOKEN (jaisa pehle tha). r1+ = HMAC(SARA_SETUP_TOKEN, 'sara-setup|<epoch>').
 // Purana link turant band, aur SARA_SECRET wahi rehta hai — phone ka PIN session bacha rehta hai.
-const SETUP_EPOCH = (process.env.SARA_SETUP_EPOCH || 'r0').trim();
+const SETUP_EPOCH = (process.env.SARA_SETUP_EPOCH || 'r1').trim();
 const SETUP_TOKEN_ENV = (process.env.SARA_SETUP_TOKEN || '').trim();
 const SETUP_TOKEN = SETUP_EPOCH === 'r0'
   ? SETUP_TOKEN_ENV
