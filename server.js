@@ -16,7 +16,14 @@ const MOCK_MODE = (process.env.SARA_MOCK || '').toLowerCase();   // '' = real, '
 const MOCK = MOCK_MODE === '1' || MOCK_MODE === 'pcm';
 // ---- PIN gate: PIN server pe store nahi hota; phone ke cookie me verifier rehta hai ----
 // Setup link ek baar chalta hai (env token + expiry), usme Anshul khud apna PIN banata hai.
-const SETUP_TOKEN = (process.env.SARA_SETUP_TOKEN || '').trim();
+// Setup link rotation: SETUP_EPOCH badal kar deploy karo (r0 -> r1 -> r2 ...).
+// r0 = seedha SARA_SETUP_TOKEN (jaisa pehle tha). r1+ = HMAC(SARA_SETUP_TOKEN, 'sara-setup|<epoch>').
+// Purana link turant band, aur SARA_SECRET wahi rehta hai — phone ka PIN session bacha rehta hai.
+const SETUP_EPOCH = (process.env.SARA_SETUP_EPOCH || 'r0').trim();
+const SETUP_TOKEN_ENV = (process.env.SARA_SETUP_TOKEN || '').trim();
+const SETUP_TOKEN = SETUP_EPOCH === 'r0'
+  ? SETUP_TOKEN_ENV
+  : (SETUP_TOKEN_ENV ? crypto.createHmac('sha256', SETUP_TOKEN_ENV).update('sara-setup|' + SETUP_EPOCH).digest('hex').slice(0, 32) : '');
 const SETUP_EXPIRES = (process.env.SARA_SETUP_EXPIRES || '').trim();   // ISO timestamp
 const SECRET = (process.env.SARA_SECRET || '').trim() || 'insecure-default-secret';
 const KEY_COOKIE = 'sara_key';     // HttpOnly: <verifier>.<signature>
@@ -104,7 +111,7 @@ function handleRequest(req, res) {
   let url;
   try { url = new URL(req.url, 'http://localhost'); } catch (e) { return send(res, 400, 'bad request'); }
   if (url.pathname === '/healthz') {
-    return send(res, 200, JSON.stringify({ ok: true, hasKey: !!API_KEY, model: DEFAULT_MODEL, mock: MOCK, gate: !!SETUP_TOKEN, setupUsed: setupUsed }), 'application/json');
+    return send(res, 200, JSON.stringify({ ok: true, hasKey: !!API_KEY, model: DEFAULT_MODEL, mock: MOCK, gate: !!SETUP_TOKEN, setupUsed: setupUsed, setupEpoch: SETUP_EPOCH }), 'application/json');
   }
   if (url.pathname === '/api/config') {
     return send(res, 200, JSON.stringify({
