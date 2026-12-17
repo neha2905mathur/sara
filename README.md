@@ -30,3 +30,18 @@ One conversation = one Live session (free tier counts sessions).
    Nikalne ke liye: `node tools/setup-token.js <epoch>`.
 3. Purana link turant 401 deta hai. `SARA_SECRET` wahi rehta hai, isliye phone ka PIN session bacha rehta hai
    (deploy ke baad bhi wahi cookie chalti hai).
+
+## Opensky bridge (OpenAI-compatible)
+
+- `POST /v1/chat/completions` aur `GET /v1/models`, `Authorization: Bearer <key>`.
+- Peeche Gemini free tier (`gemini-3.5-flash-lite`, fallback `gemini-3.1-flash-lite`) chalta hai; persona `openai.js` me hai.
+- Key `GEMINI_API_KEY` se derive hoti hai (`HMAC(key,'sara-openai|<epoch>')` ka pehla 40 hex) — koi naya env var nahi chahiye,
+  kyunki Hostless ka env PATCH poora variable list replace karta hai. Rotate karna ho to `openai.js` me `KEY_EPOCH` badlo.
+- Text, image (data: URL), tool/function calling aur SSE streaming support hai. Rate limit: 40 req/min, 400 req/day.
+
+## PWA (phone par icon)
+
+- `public/manifest.webmanifest` + `public/sw.js` + `icon-192/512/180` + `icon-maskable-512`.
+- Service worker sirf static files cache karta hai; navigation aur `/api/*`, `/v1/*` hamesha network se jaate hain,
+  isliye PIN gate bypass nahi hota.
+- Install: Chrome me site kholo -> menu -> "Install app" / "Add to Home screen".

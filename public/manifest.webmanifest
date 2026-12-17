@@ -1,12 +1,20 @@
 {
-  "name": "Sara",
+  "id": "/",
+  "name": "Sara — Anshul ki AI dost",
   "short_name": "Sara",
-  "description": "Sara - Anshul ki AI dost",
+  "description": "Sara - Anshul ki AI dost: mic se real-time baat, Hinglish, 3D avatar.",
+  "lang": "hi",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "background_color": "#12071f",
   "theme_color": "#12071f",
+  "categories": ["productivity", "entertainment"],
   "icons": [
-    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ]
 }
