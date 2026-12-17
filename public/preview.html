@@ -11,12 +11,11 @@
 </style>
 </head>
 <body>
-<div id="avatar"></div>
-<script type="importmap">
-{"imports":{"three":"/vendor/three.module.min.js"}}
-</script>
+<div id="avatar" class="face-wrap" data-mood="neutral" style="width:min(90vw,420px);aspect-ratio:1/1;margin:6vh auto 0">
+  <img class="face" src="/sara-face.webp" alt="Sara" />
+</div>
+<link rel="stylesheet" href="/style.css" />
 <script src="/avatar.js"></script>
-<script type="module" src="/avatar3d.js"></script>
 <script>
   // Render page for HD screenshot: ?speak=1 se muh chalega, ?mood=happy etc.
   var q = new URLSearchParams(location.search);

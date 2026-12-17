@@ -45,3 +45,10 @@ One conversation = one Live session (free tier counts sessions).
 - Service worker sirf static files cache karta hai; navigation aur `/api/*`, `/v1/*` hamesha network se jaate hain,
   isliye PIN gate bypass nahi hota.
 - Install: Chrome me site kholo -> menu -> "Install app" / "Add to Home screen".
+
+## Chehra (avatar)
+
+- 3D Ready Player Me avatar hata diya (glb + three.js vendor bhi). Ab `public/sara-face.webp` (1024) ek hi image hai.
+- `public/avatar.js` `window.SaraAvatar` deta hai: `setSpeaking` (bolte waqt halka pulse + glow), `setListening`
+  (sunte waqt dheemi saans), `setAmplitude` (aawaz ke level se glow), `setEmotion` (mood tint). Sab CSS me hai.
+- Icons `icon-192/512`, `icon-maskable-512`, `icon-180` usi image se bane hain (feathered background, maskable me safe margin).

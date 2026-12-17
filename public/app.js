@@ -358,6 +358,7 @@
       if (pbTimer) clearInterval(pbTimer);
       pbTimer = setInterval(pumpPlayback, 25);
       await startMic();
+      if (window.SaraAvatar && window.SaraAvatar.setListening) window.SaraAvatar.setListening(true);
     } catch (e) {
       setStatus('Mic nahi mila: ' + (e && e.message ? e.message : e));
       el.mic.disabled = false;
@@ -439,7 +440,7 @@
     if (pbTimer) { clearInterval(pbTimer); pbTimer = null; }
     stopAmplitudeLoop();
     analyser = null; masterGain = null;
-    if (window.SaraAvatar) window.SaraAvatar.setEmotion('neutral');
+    if (window.SaraAvatar) { window.SaraAvatar.setEmotion('neutral'); if (window.SaraAvatar.setListening) window.SaraAvatar.setListening(false); }
     inBuf = []; inBufLen = 0;
     if (micNode) { try { micNode.port.onmessage = null; micNode.disconnect(); } catch (e) {} micNode = null; }
     if (micSource) { try { micSource.disconnect(); } catch (e) {} micSource = null; }
@@ -533,7 +534,7 @@
   fetch('/api/config').then(function (r) { return r.json(); }).then(function (c) {
     serverConfig = c;
     var verEl = document.getElementById('ver');
-    if (verEl) verEl.textContent = 'Build: ' + (c.build || '?') + ' · 3D avatar';
+    if (verEl) verEl.textContent = 'Build: ' + (c.build || '?') + ' · Sara';
     if (!c.hasServerKey && !settings.apiKey) {
       setStatus('Server key nahi hai — Settings me apni key daalo.');
     } else {
