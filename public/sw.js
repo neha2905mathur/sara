@@ -1,15 +1,15 @@
 'use strict';
 // Sara ka service worker: sirf static files cache karta hai (installable PWA ke liye).
 // HTML/navigation aur API kabhi cache nahi — PIN gate server par hi rehta hai.
-const CACHE = 'sara-static-v2';
+const CACHE = 'sara-static-v3';
 const ASSETS = [
   '/style.css',
   '/app.js',
   '/avatar.js',
-  '/sara-face.webp',
+  '/sara-face-v1.webp',
   '/manifest.webmanifest',
-  '/icon-192.png',
-  '/icon-512.png'
+  '/icon-192-v2.png',
+  '/icon-512-v2.png'
 ];
 
 self.addEventListener('install', function (e) {

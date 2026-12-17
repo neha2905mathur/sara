@@ -101,6 +101,7 @@ const MIME = {
   '.webmanifest': 'application/manifest+json',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.glb': 'model/gltf-binary',
   '.bin': 'application/octet-stream',
   '.ico': 'image/x-icon'
