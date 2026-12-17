@@ -20,12 +20,15 @@ const MOCK = MOCK_MODE === '1' || MOCK_MODE === 'pcm';
 // Setup link rotation: SETUP_EPOCH badal kar deploy karo (r0 -> r1 -> r2 ...).
 // r0 = seedha SARA_SETUP_TOKEN (jaisa pehle tha). r1+ = HMAC(SARA_SETUP_TOKEN, 'sara-setup|<epoch>').
 // Purana link turant band, aur SARA_SECRET wahi rehta hai — phone ka PIN session bacha rehta hai.
-const SETUP_EPOCH = (process.env.SARA_SETUP_EPOCH || 'r1').trim();
+const SETUP_EPOCH = (process.env.SARA_SETUP_EPOCH || 'r2').trim();
 const SETUP_TOKEN_ENV = (process.env.SARA_SETUP_TOKEN || '').trim();
 const SETUP_TOKEN = SETUP_EPOCH === 'r0'
   ? SETUP_TOKEN_ENV
   : (SETUP_TOKEN_ENV ? crypto.createHmac('sha256', SETUP_TOKEN_ENV).update('sara-setup|' + SETUP_EPOCH).digest('hex').slice(0, 32) : '');
-const SETUP_EXPIRES = (process.env.SARA_SETUP_EXPIRES || '').trim();   // ISO timestamp
+// Code-level expiry override (naye epoch ke liye). Khali = env SARA_SETUP_EXPIRES.
+// Env ko haath nahi lagate kyunki Hostless env PATCH poora list replace karta hai (SARA_SECRET chala jata).
+const SETUP_EXPIRES_CODE = '2026-12-19T06:00:00Z';
+const SETUP_EXPIRES = SETUP_EXPIRES_CODE || (process.env.SARA_SETUP_EXPIRES || '').trim();   // ISO timestamp
 const SECRET = (process.env.SARA_SECRET || '').trim() || 'insecure-default-secret';
 const KEY_COOKIE = 'sara_key';     // HttpOnly: <verifier>.<signature>
 const SALT_COOKIE = 'sara_salt';   // readable: PBKDF2 salt
