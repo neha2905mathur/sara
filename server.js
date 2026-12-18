@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const path = require('path');
 const { WebSocketServer, WebSocket } = require('ws');
 const openaiBridge = require('./openai');
+const liveToken = require('./live-token');
 
 const PORT = Number(process.env.PORT || 10000);
 const API_KEY = (process.env.GEMINI_API_KEY || '').trim();
@@ -117,6 +118,9 @@ function handleRequest(req, res) {
   try { url = new URL(req.url, 'http://localhost'); } catch (e) { return send(res, 400, 'bad request'); }
   if (url.pathname === '/healthz') {
     return send(res, 200, JSON.stringify({ ok: true, hasKey: !!API_KEY, model: DEFAULT_MODEL, mock: MOCK, gate: !!SETUP_TOKEN, setupUsed: setupUsed, setupEpoch: SETUP_EPOCH }), 'application/json');
+  }
+  if (url.pathname === '/v1/live-token' || url.pathname === '/v1/live-token/') {
+    return liveToken.handle(req, res, { apiKey: API_KEY, deriveKey: openaiBridge.deriveKey });
   }
   if (url.pathname.indexOf('/v1/') === 0) {
     return openaiBridge.handle(req, res, { apiKey: API_KEY });

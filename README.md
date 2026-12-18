@@ -52,3 +52,12 @@ One conversation = one Live session (free tier counts sessions).
 - `public/avatar.js` `window.SaraAvatar` deta hai: `setSpeaking` (bolte waqt halka pulse + glow), `setListening`
   (sunte waqt dheemi saans), `setAmplitude` (aawaz ke level se glow), `setEmotion` (mood tint). Sab CSS me hai.
 - Icons `icon-192/512`, `icon-maskable-512`, `icon-180` usi image se bane hain (feathered background, maskable me safe margin).
+
+## Live ephemeral token (APK/desktop client ke liye)
+
+- `POST /v1/live-token` (GET bhi) - Bearer key wahi jo `/v1/chat/completions` par hai.
+- Body (sab optional): `{"model":"gemini-4-live","uses":1,"expire_seconds":1800,"new_session_seconds":60,"lock":false}`
+- Response: `{token, model, expiresAt, newSessionExpiresAt, uses, wsUrl, authParam, note, authHeader, apiVersion}`.
+- Client connect: `wss://.../v1beta/GenerativeService/BidiGenerateContentConstrained?access_token=<token>`
+  **Constrained** hi chalta hai - normal `BidiGenerateContent` par 1008 "Permission denied on the service" aata hai.
+- `lock: true` se setup token ke andar fix ho jata hai (`bidiGenerateContentSetup`), system instruction bhi server par reh sakti hai.
