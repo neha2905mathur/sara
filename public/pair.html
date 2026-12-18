@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Sara — device jodo</title>
+<meta name="theme-color" content="#12071f" />
+<link rel="icon" href="/icon-192-v2.png" type="image/png" />
+<link rel="stylesheet" href="/style.css" />
+<style>
+  .gate{max-width:360px;margin:8vh auto 0;padding:0 18px;text-align:center}
+  .gate h1{font-size:22px;margin:14px 0 6px}
+  .gate p{color:var(--muted);font-size:14px;margin:0 0 12px}
+  .code{font-size:40px;letter-spacing:10px;font-weight:700;margin:18px 0 6px;color:#fff}
+  .err{color:#ff9aa2;font-size:13px;min-height:18px;margin-top:10px}
+  .steps{text-align:left;font-size:13px;color:var(--muted);line-height:1.5;margin:16px 0 0}
+  .steps b{color:#fff}
+</style>
+</head>
+<body>
+<div class="gate">
+  <div class="orb" style="margin:0 auto"></div>
+  <h1>Device jodo</h1>
+  <p>Ye code Sara app me daalo (ek baar chalta hai).</p>
+  <div id="code" class="code">······</div>
+  <div id="meta" class="muted small"></div>
+  <div id="err" class="err"></div>
+  <div class="steps">
+    <p>1. Sara app / Joyride kholo.</p>
+    <p>2. Settings me <b>Device code</b> wale khaane me ye 6 ank daalo.</p>
+    <p>3. App khud apna device key le lega — phir PIN ya master key ki zarurat nahi.</p>
+  </div>
+</div>
+<script>
+(function () {
+  var token = new URLSearchParams(location.search).get('t') || '';
+  var codeEl = document.getElementById('code');
+  var metaEl = document.getElementById('meta');
+  var errEl = document.getElementById('err');
+  function pad(s) { return String(s).replace(/(\d{3})(\d{3})/, '$1 $2'); }
+  function show(msg) { errEl.textContent = msg || ''; }
+  if (!token) { show('Link adhoora hai (token nahi mila).'); return; }
+  fetch('/api/device/pair/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: token })
+  }).then(function (r) { return r.json(); }).then(function (d) {
+    if (d && d.ok) {
+      codeEl.textContent = pad(d.code);
+      var mins = Math.round((d.ttlSeconds || 300) / 60);
+      metaEl.textContent = 'Code ' + mins + ' minute tak valid hai, ek hi baar chalega.';
+    } else {
+      codeEl.textContent = '— — —';
+      show((d && d.error) ? d.error : 'Code nahi ban paya.');
+    }
+  }).catch(function () { show('Server se baat nahi hui. Dobara try karo.'); });
+})();
+</script>
+</body>
+</html>

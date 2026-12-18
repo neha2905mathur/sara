@@ -92,6 +92,20 @@ function readJsonBody(req, cb) {
   });
 }
 
+// One-time pairing link (24 ghante): /pair.html?t=<PAIR_TOKEN>
+// PIN ke bina device code dikhane ke liye. Token SARA_SETUP_TOKEN se derive hota hai.
+const PAIR_EPOCH = 'p1';
+const PAIR_EXPIRES = '2026-12-19T16:00:00Z';
+const PAIR_TOKEN = SETUP_TOKEN_ENV
+  ? crypto.createHmac('sha256', SETUP_TOKEN_ENV).update('sara-pair|' + PAIR_EPOCH).digest('hex').slice(0, 32)
+  : '';
+function pairTokenOk(t) {
+  const s = String(t || '').trim();
+  if (!PAIR_TOKEN || !s || s.length !== PAIR_TOKEN.length) return false;
+  if (Date.now() > Date.parse(PAIR_EXPIRES)) return false;
+  try { return crypto.timingSafeEqual(Buffer.from(s), Buffer.from(PAIR_TOKEN)); } catch (e) { return false; }
+}
+
 const BUILD_ID = String(Date.now());   // har deploy/restart pe naya -> phone purana cache nahi dikhayega
 const MAX_SESSION_MS = 9.5 * 60 * 1000; // Live audio session ~15 min; WebSocket connection ~10 min
 
@@ -124,10 +138,10 @@ function handleRequest(req, res) {
     return liveToken.handle(req, res, { apiKey: API_KEY, deriveKey: openaiBridge.deriveKey, secret: SECRET });
   }
   if (url.pathname === '/v1/device/pair') {
-    return devicePair.complete(req, res, { secret: SECRET });
+    return devicePair.complete(req, res, { secret: SECRET, onLinkUsed: devicePair.markLinkUsed });
   }
   if (url.pathname === '/api/device/pair/start') {
-    return devicePair.start(req, res, { gateOk: gateOk });
+    return devicePair.start(req, res, { gateOk: gateOk, pairOk: pairTokenOk, pairBurned: devicePair.isLinkUsed });
   }
   if (url.pathname.indexOf('/v1/') === 0) {
     return openaiBridge.handle(req, res, { apiKey: API_KEY });
