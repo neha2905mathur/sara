@@ -13,7 +13,6 @@ const MAX_CODES = 20;
 
 const codes = new Map();   // code -> {exp, used, link}
 const tries = new Map();   // ip -> {count, first}
-let linkBurned = false;    // pairing link ek device pair hone ke baad band
 
 function ipOf(req) {
   return String((req.headers['x-forwarded-for'] || '').split(',')[0] || req.socket.remoteAddress || 'x').trim();
@@ -41,11 +40,11 @@ function sign(id, secret) {
   return crypto.createHmac('sha256', secret).update('device|' + id).digest('hex').slice(0, 40);
 }
 
-// code banao: gate cookie ho YA pairing token (one-time link)
+// code banao: gate cookie ho YA pairing token (24 ghante wala link).
+// Link khud burn nahi hota — har page load par naya 5-min code milta hai, aur har code
+// sirf ek device pair par consume hota hai. (Pehle link pair hone par band ho jata tha;
+// app crash hone par user phas gaya, isliye ye behaviour hataya.)
 function start(req, res, ctx) {
-  if (ctx.pairBurned && ctx.pairBurned()) {
-    return json(res, 410, { ok: false, error: 'Ye pairing link use ho gaya hai.' });
-  }
   readBody(req, function (err, body) {
     if (err) return json(res, 400, { ok: false, error: err.message });
     const token = String((body && body.token) || req.headers['x-sara-pair'] || '').trim();
@@ -75,7 +74,6 @@ function complete(req, res, ctx) {
     if (!rec || rec.used || rec.exp < Date.now()) return json(res, 401, { ok: false, error: 'Code galat ya expire ho gaya.' });
     rec.used = true;
     codes.delete(code);
-    if (rec.link && ctx.onLinkUsed) ctx.onLinkUsed();
     const id = crypto.randomBytes(12).toString('hex');
     const key = id + '.' + sign(id, ctx.secret);
     json(res, 200, { ok: true, deviceKey: key, deviceId: id });
@@ -95,7 +93,7 @@ function verify(key, secret) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-function markLinkUsed() { linkBurned = true; }
-function isLinkUsed() { return linkBurned; }
+function markLinkUsed() {}
+function isLinkUsed() { return false; }
 
 module.exports = { start: start, complete: complete, verify: verify, markLinkUsed: markLinkUsed, isLinkUsed: isLinkUsed };

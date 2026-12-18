@@ -94,8 +94,8 @@ function readJsonBody(req, cb) {
 
 // One-time pairing link (24 ghante): /pair.html?t=<PAIR_TOKEN>
 // PIN ke bina device code dikhane ke liye. Token SARA_SETUP_TOKEN se derive hota hai.
-const PAIR_EPOCH = 'p1';
-const PAIR_EXPIRES = '2026-12-19T16:00:00Z';
+const PAIR_EPOCH = 'p2';
+const PAIR_EXPIRES = '2026-12-19T16:30:00Z';
 const PAIR_TOKEN = SETUP_TOKEN_ENV
   ? crypto.createHmac('sha256', SETUP_TOKEN_ENV).update('sara-pair|' + PAIR_EPOCH).digest('hex').slice(0, 32)
   : '';
