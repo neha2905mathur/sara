@@ -524,6 +524,22 @@
 
   el.mic.addEventListener('click', function () { startSession(); });
 
+  // Device pairing: 6-digit code banao (APK / Joyride ke liye)
+  var pairBtn = document.getElementById('pairBtn');
+  var pairState = document.getElementById('pairState');
+  if (pairBtn) {
+    pairBtn.addEventListener('click', function () {
+      pairState.textContent = 'Code bana rahi hoon...';
+      fetch('/api/device/pair/start', { method: 'POST' })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d && d.ok) pairState.textContent = 'Code: ' + d.code + ' — 5 minute me app me daalo';
+          else pairState.textContent = (d && d.error) ? d.error : 'Code nahi bana';
+        })
+        .catch(function () { pairState.textContent = 'Code nahi bana'; });
+    });
+  }
+
   if (window.SaraAvatar) window.SaraAvatar.init();
   // test hook: /?autostart=1 se session khud shuru (headless testing ke liye)
   if (new URLSearchParams(location.search).get('autostart') === '1') {

@@ -61,3 +61,12 @@ One conversation = one Live session (free tier counts sessions).
 - Client connect: `wss://.../v1beta/GenerativeService/BidiGenerateContentConstrained?access_token=<token>`
   **Constrained** hi chalta hai - normal `BidiGenerateContent` par 1008 "Permission denied on the service" aata hai.
 - `lock: true` se setup token ke andar fix ho jata hai (`bidiGenerateContentSetup`), system instruction bhi server par reh sakti hai.
+
+## Device pairing (APK ke liye, master key ke bina)
+
+- Web app (gate cookie) -> `POST /api/device/pair/start` -> 6-digit code (5 min, single use).
+- APK -> `POST /v1/device/pair {"code":"123456"}` -> `{deviceKey:"<id>.<hmac>"}` (stateless, deploy ke baad bhi chalta hai).
+- APK -> `POST /v1/live-token` with `Authorization: Bearer <deviceKey>` -> ephemeral token.
+- Rate limit: 5 galat/nakam koshish / 15 min per IP; codes 5 min TTL, ek baar.
+- Revoke sab device keys: `device-pair.js` me sign string ka epoch badlo (deploy).
+- PIN server par store nahi hota (design), isliye PIN ko server-side verify nahi kiya ja sakta.

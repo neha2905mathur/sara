@@ -6,6 +6,7 @@
 
 const crypto = require('crypto');
 const https = require('https');
+const devicePair = require('./device-pair');
 
 const GEMINI_HOST = 'generativelanguage.googleapis.com';
 const DEFAULT_MODEL = 'gemini-4-live';
@@ -50,13 +51,17 @@ function readBody(req, cb) {
   });
 }
 
-function authOk(req, apiKey, deriveKey) {
+function authOk(req, apiKey, deriveKey, secret) {
+  const got = String(req.headers['authorization'] || '').replace(/^Bearer\s+/i, '').trim();
+  if (!got) return false;
+  // 1) device key (APK ke liye) — stateless HMAC, koi storage nahi
+  if (secret && devicePair.verify(got, secret)) return true;
+  // 2) master key (server-to-server / purane clients)
   const want = deriveKey(apiKey);
   if (!want) return false;
-  const got = String(req.headers['authorization'] || '').replace(/^Bearer\s+/i, '').trim();
   const a = Buffer.from(got);
   const b = Buffer.from(want);
-  return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 function iso(ms) { return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z'); }
@@ -88,7 +93,7 @@ function mint(apiKey, payload, cb) {
 function handle(req, res, ctx) {
   const apiKey = ctx.apiKey || '';
   if (!apiKey) return json(res, 503, { error: { message: 'Server pe GEMINI_API_KEY set nahi hai.', type: 'server_error' } });
-  if (!authOk(req, apiKey, ctx.deriveKey)) return json(res, 401, { error: { message: 'Galat ya missing API key.', type: 'authentication_error' } });
+  if (!authOk(req, apiKey, ctx.deriveKey, ctx.secret)) return json(res, 401, { error: { message: 'Galat ya missing API key.', type: 'authentication_error' } });
   if (req.method !== 'POST' && req.method !== 'GET') return json(res, 405, { error: { message: 'POST karo.', type: 'invalid_request_error' } });
   if (!allowed()) return json(res, 429, { error: { message: 'Bahut zyada token requests. Thodi der baad try karo.', type: 'rate_limit_error' } });
 
